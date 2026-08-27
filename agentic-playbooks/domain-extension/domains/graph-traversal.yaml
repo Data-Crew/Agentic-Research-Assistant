@@ -1,0 +1,75 @@
+id: graph-traversal
+name: Graph traversal and graph search algorithms
+description: >
+  Bibliographic niche for algorithmic graph traversal and graph search:
+  breadth-/depth-first search, shortest-path / pathfinding on graphs,
+  reachability-based traversal of process or structured graphs, and
+  random-walk / walk-based traversal when used as a graph exploration method.
+  Distinct from knowledge-graphs (KG embeddings / R-GCN / link prediction) —
+  use domains: ["knowledge-graphs", "graph-traversal"] when a question bridges
+  both. Bare "traversal" / locomotion / whole-body "walk" senses are excluded
+  via category filters and by requiring graph-algorithm context in clauses.
+  Exclude cs.RO (robot locomotion false positives) and astro-ph* (network/
+  random-walk papers in astrophysics instrumentation).
+
+seed:
+  title: >-
+    Extracting ODRL Policies from Business Process Models: A Graph Traversal
+    Approach to Compliance-by-Extraction
+  source: >-
+    arXiv:2608.02607 (cs.DB, cs.CY). Provenance for regenerating this playbook
+    only — discovery and ingest go through arXiv via tools/extend_domain.py.
+  abstract: >
+    Organisations maintain large corpora of process models expressed in the
+    Business Process Model and Notation (BPMN), yet the normative content
+    encoded in those models, the obligations, permissions, and prohibitions
+    that govern participant behaviour, remains inaccessible to policy
+    infrastructure. The Open Digital Rights Language (ODRL) is the emerging
+    lingua franca of machine-readable policy, but authoring ODRL at scale is
+    slow, expert-intensive work, and generation by large language models
+    introduces well-documented risks of structural invalidity. We present a
+    pipeline that resolves this gap by extracting ODRL policies automatically
+    from BPMN XML, grounded in the observation that BPMN control flow encodes
+    deontic modalities by construction. The pipeline traverses the BPMN process
+    graph, classifies each task as an odrl:Duty or odrl:Permission via a
+    reachability check, and introduces a novel treatment of intermediate catch
+    events as odrl:Prohibition rules with lifting constraints, capturing waiting
+    semantics that prior approaches have dropped. The result is a
+    compliance-by-extraction approach in which auditable, interoperable ODRL
+    policies are derived directly from the process models organisations already
+    maintain.
+  keywords:
+    - graph traversal
+    - process graph
+    - reachability
+    - breadth-first search
+    - depth-first search
+    - shortest path
+    - graph search
+    - random walk
+    - pathfinding
+    - BPMN
+
+arxiv:
+  include_any:
+    # High-precision multi-word phrases
+    - 'all:"graph traversal"'
+    - 'all:"graph traversals"'
+    - 'all:"traversing the graph"'
+    - 'all:"breadth-first search"'
+    - 'all:"depth-first search"'
+    - 'all:"breadth first search"'
+    - 'all:"depth first search"'
+    # Classic algorithms with graph context (avoid lone BFS/DFS tokens)
+    - '(all:BFS AND (all:"graph traversal" OR all:"graph search" OR all:"shortest path" OR all:reachability))'
+    - '(all:DFS AND (all:"graph traversal" OR all:"graph search" OR all:reachability OR all:"depth-first"))'
+    - '(all:"shortest path" AND (all:graph OR all:vertex OR all:vertices OR all:nodes))'
+    - '(all:pathfinding AND (all:graph OR all:"shortest path"))'
+    - '(all:reachability AND (all:"graph traversal" OR all:"process graph" OR all:"control flow" OR all:"graph search"))'
+    # Walk-based exploration on graphs (not robot locomotion)
+    - '(all:"random walk" AND (all:"graph traversal" OR all:"graph exploration" OR all:"cover time" OR all:"graph search"))'
+    - '(all:"graph search" AND (all:algorithm OR all:BFS OR all:DFS OR all:traversal))'
+  exclude_categories:
+    - cs.RO
+    - astro-ph*
+  daily_with_cs_ai: true

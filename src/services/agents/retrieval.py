@@ -1,0 +1,123 @@
+"""Shared retrieval helpers for agentic RAG tools and custom graph nodes."""
+
+from __future__ import annotations
+
+import logging
+from typing import List, Optional
+
+from langchain_core.documents import Document
+
+from src.services.arxiv.domains import normalize_domains
+from src.services.embeddings.jina_client import JinaEmbeddingsClient
+from src.services.opensearch.client import OpenSearchClient
+
+from .models import SourceItem
+
+logger = logging.getLogger(__name__)
+
+
+async def search_papers_as_documents(
+    *,
+    opensearch_client: OpenSearchClient,
+    embeddings_client: JinaEmbeddingsClient,
+    query: str,
+    top_k: int = 3,
+    use_hybrid: bool = True,
+    categories: Optional[List[str]] = None,
+    domains: Optional[List[str]] = None,
+) -> list[Document]:
+    """Run OpenSearch hybrid/BM25 search and convert hits to LangChain Documents.
+
+    Mirrors the filter semantics of /ask → _prepare_chunks_and_sources.
+    """
+    domain_tags = normalize_domains(domains) or None
+    logger.info(
+        "Retrieving papers query=%r hybrid=%s top_k=%s categories=%s domains=%s",
+        query[:100],
+        use_hybrid,
+        top_k,
+        categories,
+        domain_tags,
+    )
+
+    query_embedding = None
+    if use_hybrid:
+        try:
+            query_embedding = await embeddings_client.embed_query(query)
+        except Exception as e:
+            logger.warning("Embedding failed, falling back to BM25: %s", e)
+            query_embedding = None
+
+    search_results = opensearch_client.search_unified(
+        query=query,
+        query_embedding=query_embedding,
+        size=top_k,
+        from_=0,
+        categories=categories,
+        domains=domain_tags,
+        use_hybrid=use_hybrid and query_embedding is not None,
+        min_score=0.0,
+    )
+
+    documents: list[Document] = []
+    hits = search_results.get("hits", [])
+    effective_hybrid = use_hybrid and query_embedding is not None
+
+    for hit in hits:
+        arxiv_id = hit.get("arxiv_id", "")
+        arxiv_id_clean = arxiv_id.split("v")[0] if arxiv_id and "v" in arxiv_id else arxiv_id
+        source_url = f"https://arxiv.org/pdf/{arxiv_id_clean}.pdf" if arxiv_id_clean else ""
+        doc = Document(
+            page_content=hit.get("chunk_text") or hit.get("abstract") or "",
+            metadata={
+                "arxiv_id": arxiv_id,
+                "title": hit.get("title", ""),
+                "authors": hit.get("authors", ""),
+                "score": hit.get("score", 0.0),
+                "source": source_url,
+                "section": hit.get("section_name") or hit.get("section_title") or "",
+                "search_mode": "hybrid" if effective_hybrid else "bm25",
+                "top_k": top_k,
+                "domains": hit.get("domains") or domain_tags or [],
+            },
+        )
+        documents.append(doc)
+
+    logger.info("Retrieved %s documents", len(documents))
+    return documents
+
+
+def documents_to_source_items(documents: list[Document]) -> List[SourceItem]:
+    """Convert retrieved Documents into SourceItem models for API responses."""
+    sources: List[SourceItem] = []
+    seen: set[str] = set()
+    for doc in documents:
+        arxiv_id = doc.metadata.get("arxiv_id") or ""
+        if not arxiv_id or arxiv_id in seen:
+            continue
+        seen.add(arxiv_id)
+        authors = doc.metadata.get("authors") or []
+        if isinstance(authors, str):
+            authors = [a.strip() for a in authors.split(",") if a.strip()]
+        sources.append(
+            SourceItem(
+                arxiv_id=arxiv_id,
+                title=doc.metadata.get("title") or "",
+                authors=authors,
+                url=doc.metadata.get("source") or f"https://arxiv.org/pdf/{arxiv_id.split('v')[0]}.pdf",
+                relevance_score=float(doc.metadata.get("score") or 0.0),
+            )
+        )
+    return sources
+
+
+def format_documents_for_context(documents: list[Document]) -> str:
+    """Serialize documents into a single context string for grading / generation."""
+    if not documents:
+        return ""
+    parts: list[str] = []
+    for i, doc in enumerate(documents, 1):
+        title = doc.metadata.get("title") or "Untitled"
+        arxiv_id = doc.metadata.get("arxiv_id") or "unknown"
+        parts.append(f"[{i}] ({arxiv_id}) {title}\n{doc.page_content}")
+    return "\n\n".join(parts)

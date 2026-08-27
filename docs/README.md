@@ -1,0 +1,37 @@
+# Paper Curator — documentation index
+
+Start with [`paper-curator-guide.md`](./paper-curator-guide.md) (architecture +
+Swagger walkthrough). Specialized docs are grouped by topic:
+
+```text
+docs/
+├── paper-curator-guide.md          ← entry point (stays at root)
+├── development/
+│   └── uv-and-docker-compose.md    ← UV vs Docker Compose (host vs container)
+├── hybrid-search/
+│   ├── concepts.md
+│   ├── example-queries.md
+│   └── opensearch-queries.md
+├── linear-rag/                     ← POST /ask and /stream
+│   ├── concepts.md
+│   └── example-queries.md
+├── agentic-rag/                    ← POST /ask-agentic + /feedback
+│   ├── concepts.md
+│   ├── example-queries.md
+│   └── feedback-example-queries.md
+├── airflow-dag/
+│   ├── concepts.md                 ← pipeline explained
+│   └── debugging.md                ← ops / troubleshooting
+└── domain-extension/
+    ├── README.md                   ← index
+    └── guide.md                    ← operator guide
+```
+
+| Topic | Concepts | Examples / ops |
+|---|---|---|
+| **Development (UV + Compose)** | [`development/uv-and-docker-compose.md`](./development/uv-and-docker-compose.md) | — |
+| Hybrid search | [`hybrid-search/concepts.md`](./hybrid-search/concepts.md) | [`example-queries.md`](./hybrid-search/example-queries.md), [`opensearch-queries.md`](./hybrid-search/opensearch-queries.md) |
+| Linear RAG | [`linear-rag/concepts.md`](./linear-rag/concepts.md) | [`example-queries.md`](./linear-rag/example-queries.md) |
+| Agentic RAG | [`agentic-rag/concepts.md`](./agentic-rag/concepts.md) | [`example-queries.md`](./agentic-rag/example-queries.md), [`feedback-example-queries.md`](./agentic-rag/feedback-example-queries.md) |
+| Airflow DAG | [`airflow-dag/concepts.md`](./airflow-dag/concepts.md) (incl. niche on/off) | [`debugging.md`](./airflow-dag/debugging.md) |
+| Domain extension | — | [`domain-extension/guide.md`](./domain-extension/guide.md) |

@@ -1,0 +1,36 @@
+# Copy this file to <your-domain-id>.yaml and fill it in.
+# Process: agentic-playbooks/domain-extension/PROMPT.md
+# Acceptance: agentic-playbooks/specs/domain-extension/SPEC.md
+# Then: uv run python tools/extend_domain.py --playbook <your-domain-id> --dry-run
+
+id: my-domain-id
+name: Human-readable domain name
+description: >
+  Short description of the bibliographic niche you want to cover.
+
+seed:
+  title: "Title of the foundational / example paper"
+  source: "URL or note (arXiv id, ResearchGate, DOI, ...)"
+  abstract: >
+    Paste the abstract (or a tight paraphrase). Used as provenance for humans
+    and agents that regenerate the query later.
+  keywords:
+    - example phrase one
+    - example phrase two
+
+arxiv:
+  # Clauses OR-ed together. Prefer all:"multi word phrases".
+  include_any:
+    - 'all:"example phrase one"'
+    - 'all:"example phrase two"'
+    - 'all:microsimulation'
+
+  # Optional category exclusions (ANDNOT cat:...)
+  exclude_categories: []
+  # - astro-ph*
+
+  # If true, daily Airflow-style query becomes (cat:cs.AI OR <domain query>)
+  daily_with_cs_ai: false
+
+  # Optional: override everything above with a raw arXiv query string
+  # custom_query: '(all:"foo" OR all:"bar") ANDNOT cat:astro-ph*'

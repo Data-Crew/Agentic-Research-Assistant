@@ -1,0 +1,60 @@
+id: knowledge-graphs
+name: Knowledge graphs and graph neural networks
+description: >
+  Bibliographic niche for knowledge graphs (KG) and neural / network methods
+  on relational graph data: KG embeddings, link prediction, knowledge base
+  completion, relational GNNs (e.g. R-GCN), and multi-relational reasoning.
+  Bare "graph convolutional network" / "graph neural network" clauses are
+  constrained with KG / relational / link-prediction context so generic
+  vision or social-network GNN papers do not dominate larger pulls.
+
+seed:
+  title: Modeling Relational Data with Graph Convolutional Networks
+  source: >-
+    arXiv:1703.06103 (R-GCN; foundational GNN-for-KG paper). Provenance for
+    regenerating this playbook only — discovery and ingest go through arXiv via
+    tools/extend_domain.py.
+  abstract: >
+    Knowledge bases store facts about the world as relation triples between
+    entities, enabling applications such as question answering and information
+    extraction. Completing knowledge bases by predicting missing facts is a
+    classic challenge. In this work we introduce Relational Graph Convolutional
+    Networks (R-GCNs) and apply them to two standard knowledge base completion
+    tasks: link prediction (recovery of missing facts) and entity classification
+    (recovery of missing entity attributes). R-GCNs are related to a recent class
+    of neural networks operating on graphs, and are developed specifically to
+    deal with highly multi-relational data characteristic of realistic knowledge
+    bases. We evaluate R-GCNs on standard benchmarks for both tasks and show
+    competitive results, providing strong evidence that graph convolutional
+    architectures can be effective for modeling relational data.
+  keywords:
+    - knowledge graph
+    - knowledge base completion
+    - graph convolutional network
+    - relational graph convolutional network
+    - R-GCN
+    - link prediction
+    - graph neural network
+    - entity classification
+    - multi-relational data
+    - graph embedding
+
+arxiv:
+  include_any:
+    # Core KG phrases (high precision)
+    - 'all:"knowledge graph"'
+    - 'all:"knowledge graphs"'
+    - 'all:"knowledge base completion"'
+    # Seed method family (R-GCN / relational GCN on multi-relational data)
+    - 'all:"relational graph convolutional"'
+    - '(all:"graph convolutional network" AND (all:"knowledge graph" OR all:"knowledge base" OR all:relational OR all:"link prediction" OR all:"multi-relational"))'
+    # GNN on KGs — require KG / relational / link-prediction context
+    - '(all:"graph neural network" AND (all:"knowledge graph" OR all:"knowledge base" OR all:relational OR all:"link prediction"))'
+    # Link prediction in KG / KB setting (not generic recommender link prediction)
+    - '(all:"link prediction" AND (all:"knowledge graph" OR all:"knowledge base" OR all:relational OR all:entity OR all:triple))'
+    # Embeddings on relational / entity graph data
+    - '(all:"graph embedding" AND (all:"knowledge graph" OR all:relational OR all:entity OR all:"knowledge base"))'
+    # Surveys that explicitly bridge KG + GNN (common on arXiv)
+    - '(all:"knowledge graph" AND all:"graph neural network")'
+  exclude_categories: []
+  daily_with_cs_ai: true

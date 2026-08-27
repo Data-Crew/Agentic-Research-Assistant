@@ -1,0 +1,81 @@
+id: synthetic-population
+name: Synthetic populations from census (IPF / IPU, microsimulation, ABM)
+description: >
+  Bibliographic niche for generating synthetic populations from census / survey
+  marginals and samples: Iterative Proportional Fitting (IPF), Iterative
+  Proportional Updating (IPU), related population-synthesis heuristics, and
+  microsimulation / agent-based modeling (ABM) that consume those populations.
+  Application areas may include demography, health, mobility, or other ABM
+  domains — the query is not limited to travel demand. Exclude astro-ph* because
+  "population synthesis" is overloaded with stellar/galactic population synthesis.
+  Bare IPF / microsimulation / agent-based clauses are constrained with
+  census–demographic–household context so Sinkhorn/OT math and unrelated ABM
+  do not flood the result set.
+
+seed:
+  title: >-
+    A Methodology to Match Distributions of Both Household and Person Attributes
+    in the Generation of Synthetic Populations
+  source: >-
+    ResearchGate / TRB literature (foundational IPU paper; may not be on arXiv).
+    Provenance for regenerating this playbook only — discovery and ingest still
+    go through arXiv via tools/extend_domain.py. The paper's travel-demand
+    framing is historical context for the algorithm, not a restriction on this
+    domain playbook.
+  abstract: >
+    The advent of microsimulation approaches in travel demand modeling, wherein
+    activity-travel patterns of individual travelers are simulated in time and
+    space, has motivated the development of synthetic population generators.
+    These generators typically use census-based marginal distributions on
+    household attributes to generate joint distributions on variables of interest
+    using standard iterative proportional fitting (IPF) procedures. Households
+    are then randomly drawn from an available sample in accordance with the joint
+    distribution such that household-level attributes are matched perfectly.
+    However, these traditional procedures do not control for person-level
+    attributes and joint distributions of personal characteristics. In this paper,
+    a heuristic approach, called the Iterative Proportional Updating (IPU)
+    algorithm, is presented to generate synthetic populations whereby both
+    household-level and person-level characteristics of interest can be matched
+    in a computationally efficient manner. The algorithm involves iteratively
+    adjusting and reallocating weights among households of a certain type (cell
+    in the joint distribution) until both household and person-level attributes
+    are matched. The algorithm is illustrated with a small example, and then
+    demonstrated in the context of a real-world application using small
+    geographies (blockgroups) in the Maricopa County of Arizona in the United
+    States. The algorithm is found to perform very well, both from the standpoint
+    of matching household and person-level distributions and computation time.
+    It appears that the proposed algorithm holds promise to serve as a practical
+    population synthesis procedure in the context of activity-based
+    microsimulation modeling.
+  keywords:
+    - iterative proportional updating
+    - iterative proportional fitting
+    - synthetic population
+    - population synthesis
+    - population generator
+    - microsimulation
+    - census marginals
+    - household attributes
+    - person attributes
+    - agent-based modeling
+    - activity-based modeling
+
+arxiv:
+  include_any:
+    # High-precision method phrase from the seed (rare on arXiv but discriminative)
+    - 'all:"iterative proportional updating"'
+    # Core niche phrases
+    - 'all:"synthetic population"'
+    - 'all:"synthetic populations"'
+    # IPF alone collides with Sinkhorn / optimal-transport math — require demo context
+    - '(all:"iterative proportional fitting" AND (all:census OR all:demographic OR all:household OR all:survey OR all:"synthetic population" OR all:"population synthesis" OR all:microsimulation OR cat:stat.AP OR cat:cs.MA OR cat:cs.CY))'
+    # Population synthesis is overloaded (esp. astronomy) — require demographic /
+    # method context; astro-ph* also excluded below
+    - '(all:"population synthesis" AND (all:census OR all:demographic OR all:household OR all:IPF OR all:IPU OR all:microsimulation OR cat:stat.AP OR cat:cs.MA OR cat:cs.CY))'
+    # Bare microsimulation pulls finance/epi noise — require pop-synthesis context
+    - '(all:microsimulation AND (all:census OR all:demographic OR all:household OR all:"population synthesis" OR all:"synthetic population" OR all:IPF OR all:IPU))'
+    # ABM only when tied to synthetic pops / synthesis methods (not bare "population")
+    - '(all:"agent-based" AND (all:"synthetic population" OR all:"population synthesis" OR all:microsimulation OR all:IPF OR all:IPU))'
+  exclude_categories:
+    - astro-ph*
+  daily_with_cs_ai: true
