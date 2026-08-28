@@ -20,7 +20,7 @@ def check_services():
         print(f"API Health: {response.status_code}")
 
         # Check database connection
-        conn = psycopg2.connect(host="postgres", port=5432, database="ara_db", user="ara_user", password="ara_password")
+        conn = psycopg2.connect(host="postgres", port=5432, database="rag_db", user="rag_user", password="rag_password")
         print("Database: Connected successfully")
         conn.close()
 

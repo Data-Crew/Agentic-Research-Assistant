@@ -180,7 +180,7 @@ class Settings(BaseConfigSettings):
     environment: Literal["development", "staging", "production"] = "development"
     service_name: str = "ara-api"
 
-    postgres_database_url: str = "postgresql://ara_user:ara_password@localhost:5432/ara_db"
+    postgres_database_url: str = "postgresql://rag_user:rag_password@localhost:5432/rag_db"
     postgres_echo_sql: bool = False
     postgres_pool_size: int = 20
     postgres_max_overflow: int = 0

@@ -15,7 +15,7 @@ Examples (also documented in docs/domain-extension/guide.md):
     --playbook synthetic-population --max-results 10 --dry-run
 
   # Full ingest + index from the host laptop
-  POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \\
+  POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \\
   OPENSEARCH__HOST=http://localhost:9200 \\
   uv run python tools/extend_domain.py \\
     --playbook synthetic-population --max-results 10 --index-delay 2

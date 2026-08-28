@@ -60,7 +60,7 @@ uv run python tools/extend_domain.py \
 Ingest (when you ask for it) tags papers with `domains=["knowledge-graphs"]`:
 
 ```bash
-POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \
+POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \
 OPENSEARCH__HOST=http://localhost:9200 \
 uv run python tools/extend_domain.py \
   --playbook knowledge-graphs --max-results 10 --index-delay 2

@@ -171,7 +171,7 @@ uv run python tools/extend_domain.py \
   --playbook <id> --show-query
 
 # Full ingest from the host
-POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \
+POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \
 OPENSEARCH__HOST=http://localhost:9200 \
 uv run python tools/extend_domain.py \
   --playbook <id> \
@@ -270,12 +270,12 @@ Restart the API once so OpenSearch gets the `domains` mapping (or call
 `setup_indices`). Then:
 
 ```bash
-POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \
+POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \
 OPENSEARCH__HOST=http://localhost:9200 \
 uv run python tools/tag_domains.py \
   --domain synthetic-population --search "synthetic population" --sync-opensearch
 
-POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \
+POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \
 OPENSEARCH__HOST=http://localhost:9200 \
 uv run python tools/tag_domains.py \
   --domain cs-ai --untagged-only --sync-opensearch
@@ -299,18 +299,18 @@ Always set `POSTGRES_DATABASE_URL` to `localhost` when running on the host.
 
 ```bash
 # Counts + recent rows (mixed corpus)
-POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \
+POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \
 uv run python tools/inspect_db.py --summary --list --limit 15
 
 # Focus on your domain (pick phrases from your YAML include_any)
-POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \
+POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \
 uv run python tools/inspect_db.py --search "synthetic population"
 
-POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \
+POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \
 uv run python tools/inspect_db.py --search "microsimulation" --limit 30
 
 # One paper by arXiv id
-POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \
+POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \
 uv run python tools/inspect_db.py --arxiv-id 0909.2505
 ```
 
@@ -333,7 +333,7 @@ For a real SQL shell (list tables, ad-hoc queries), use **`psql`** in the
 Postgres container. PostgreSQL does **not** use MySQL’s `SHOW TABLES` — use `\dt`.
 
 ```bash
-docker exec -it ara-postgres psql -U ara_user -d ara_db
+docker exec -it ara-postgres psql -U rag_user -d rag_db
 ```
 
 If the container name differs: `docker ps | grep postgres`.
@@ -376,9 +376,9 @@ ORDER BY created_at DESC;
 ### One-shot from the host
 
 ```bash
-docker exec -it ara-postgres psql -U ara_user -d ara_db -c '\dt'
+docker exec -it ara-postgres psql -U rag_user -d rag_db -c '\dt'
 
-docker exec -it ara-postgres psql -U ara_user -d ara_db -c \
+docker exec -it ara-postgres psql -U rag_user -d rag_db -c \
   "SELECT COUNT(*) FROM papers;"
 ```
 

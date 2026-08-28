@@ -328,7 +328,7 @@ Details (invocation + inspect examples): [`domain-extension/guide.md`](./domain-
 
 ```bash
 # Real SQL shell (list tables with \dt — not SHOW TABLES)
-docker exec -it ara-postgres psql -U ara_user -d ara_db
+docker exec -it ara-postgres psql -U rag_user -d rag_db
 ```
 
 Inside `psql`: `\dt`, `\d papers`, then normal SQL. Full examples in
@@ -337,7 +337,7 @@ Inside `psql`: `\dt`, `\d papers`, then normal SQL. Full examples in
 Optional helper (not a SQL shell):
 
 ```bash
-POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \
+POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \
 uv run python tools/inspect_db.py --summary --list
 ```
 

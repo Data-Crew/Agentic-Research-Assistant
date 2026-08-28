@@ -3,13 +3,13 @@
 
 Examples (host laptop — use localhost):
 
-  POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \\
+  POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \\
   uv run python tools/inspect_db.py --summary
 
-  POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \\
+  POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \\
   uv run python tools/inspect_db.py --list --limit 20
 
-  POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \\
+  POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \\
   uv run python tools/inspect_db.py --search "synthetic population"
 
 Also see docs/domain-extension/guide.md § Postgres CLI for raw `psql` access.
@@ -57,7 +57,7 @@ _HOST_HINT = """
 Could not reach Postgres. If you are on the host (not inside Docker), override
 the Docker hostname from .env, e.g.:
 
-  POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \\
+  POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \\
   uv run python tools/inspect_db.py --summary --list
 
 Inside Compose networks, host `postgres` is correct.

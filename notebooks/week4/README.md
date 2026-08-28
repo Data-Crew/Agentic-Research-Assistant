@@ -171,7 +171,7 @@ SECTION_BASED = True    # Use document structure when available
 **Required Variables**:
 ```bash
 # Core Services
-POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@postgres:5432/ara_db
+POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@postgres:5432/rag_db
 OPENSEARCH__HOST=http://opensearch:9200
 
 # Embeddings (Required for Hybrid Search)

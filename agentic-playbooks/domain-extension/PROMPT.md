@@ -54,7 +54,7 @@ uv run python tools/extend_domain.py --playbook <id> --max-results 10 --dry-run
    running outside Docker — see operator docs):
 
 ```bash
-POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \
+POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \
 OPENSEARCH__HOST=http://localhost:9200 \
 uv run python tools/extend_domain.py \
   --playbook <id> --max-results 10 --index-delay 2

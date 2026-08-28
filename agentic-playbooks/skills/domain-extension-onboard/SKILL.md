@@ -91,7 +91,7 @@ Follow agentic-playbooks/skills/domain-extension-council/SKILL.md for playbook <
 Host networking (outside Docker):
 
 ```bash
-POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \
+POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \
 OPENSEARCH__HOST=http://localhost:9200 \
 uv run python tools/extend_domain.py \
   --playbook <id> --max-results <N> --index-delay 2

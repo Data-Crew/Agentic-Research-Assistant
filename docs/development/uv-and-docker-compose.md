@@ -119,7 +119,7 @@ containers never use `localhost` for peer services:
 
 ```yaml
 environment:
-  - POSTGRES_DATABASE_URL=postgresql+psycopg2://...@postgres:5432/ara_db
+  - POSTGRES_DATABASE_URL=postgresql+psycopg2://...@postgres:5432/rag_db
   - REDIS__HOST=redis
   - LANGFUSE__HOST=http://langfuse-web:3000
 ```
@@ -181,7 +181,7 @@ Less common in the course; useful for `--reload` during API hacking:
 ```bash
 docker compose up -d postgres opensearch redis ollama
 
-POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \
+POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \
 OPENSEARCH__HOST=http://localhost:9200 \
 REDIS__HOST=localhost \
 OLLAMA_HOST=http://localhost:11434 \
@@ -212,14 +212,14 @@ curl -s -X POST 'http://localhost:8000/api/v1/hybrid-search/' \
 ### C) Inspect Postgres (UV on host)
 
 ```bash
-POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \
+POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \
 uv run python tools/inspect_db.py --summary --list
 ```
 
 ### D) Domain extension dry-run (UV on host, OpenSearch in Docker)
 
 ```bash
-POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \
+POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \
 OPENSEARCH__HOST=http://localhost:9200 \
 uv run python tools/extend_domain.py --playbook knowledge-graphs --dry-run
 ```

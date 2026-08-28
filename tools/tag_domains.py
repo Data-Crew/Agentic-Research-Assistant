@@ -6,12 +6,12 @@ ingested, or mark untagged daily stream papers as cs-ai.
 
 Examples:
 
-  POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \\
+  POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \\
   OPENSEARCH__HOST=http://localhost:9200 \\
   uv run python tools/tag_domains.py \\
     --domain synthetic-population --search "synthetic population" --sync-opensearch
 
-  POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db \\
+  POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \\
   OPENSEARCH__HOST=http://localhost:9200 \\
   uv run python tools/tag_domains.py --domain cs-ai --untagged-only --sync-opensearch
 """

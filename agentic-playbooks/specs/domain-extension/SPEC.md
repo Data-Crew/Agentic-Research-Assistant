@@ -78,7 +78,7 @@ Fail → revise YAML; do not ingest.
 Host overrides when not inside Docker:
 
 ```bash
-POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@localhost:5432/ara_db
+POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db
 OPENSEARCH__HOST=http://localhost:9200
 ```
 

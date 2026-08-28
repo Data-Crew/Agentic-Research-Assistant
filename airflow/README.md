@@ -75,9 +75,9 @@ The Airflow container is configured for cross-platform deployment:
 
 ### Environment Variables
 ```bash
-AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://ara_user:ara_password@postgres:5432/ara_db
+AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://rag_user:rag_password@postgres:5432/rag_db
 AIRFLOW__CORE__EXECUTOR=LocalExecutor
-POSTGRES_DATABASE_URL=postgresql+psycopg2://ara_user:ara_password@postgres:5432/ara_db
+POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@postgres:5432/rag_db
 PYTHONPATH=/opt/airflow/src
 ```
 
