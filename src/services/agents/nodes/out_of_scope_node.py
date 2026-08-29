@@ -5,6 +5,7 @@ from langchain_core.messages import AIMessage
 from langgraph.runtime import Runtime
 
 from ..context import Context
+from ..prompts import build_out_of_scope_message
 from ..state import AgentState
 from .utils import get_latest_query
 
@@ -29,16 +30,7 @@ async def ainvoke_out_of_scope_step(
     question = get_latest_query(state["messages"])
 
     # Generate helpful response message
-    response_text = (
-        "I apologize, but I can only help with questions about academic research papers "
-        "in Computer Science, Artificial Intelligence, and Machine Learning from arXiv.\n\n"
-        f"Your question: '{question}'\n\n"
-        "This appears to be outside my domain of expertise. For questions like this, you might want to try:\n"
-        "- General-purpose AI assistants for broad knowledge questions\n"
-        "- Domain-specific resources for topics outside CS/AI/ML\n"
-        "- Technical documentation if asking about specific software/tools\n\n"
-        "If you have a question about AI/ML research papers, I'd be happy to help!"
-    )
+    response_text = build_out_of_scope_message(question, runtime.context.domains)
 
     logger.info("Responding with out-of-scope message")
 

@@ -95,6 +95,7 @@ class HybridIndexingService:
                     "abstract": paper_data.get("abstract", ""),
                     "categories": paper_data.get("categories", []),
                     "domains": paper_data.get("domains") or [],
+                    "pdf_url": paper_data.get("pdf_url", ""),
                     "published_date": paper_data.get("published_date"),
                 }
 

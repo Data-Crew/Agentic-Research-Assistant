@@ -6,10 +6,10 @@ import logging
 from typing import List, Optional
 
 from langchain_core.documents import Document
-
 from src.services.arxiv.domains import normalize_domains
 from src.services.embeddings.jina_client import JinaEmbeddingsClient
 from src.services.opensearch.client import OpenSearchClient
+from src.services.source_resolver import resolve_pdf_source
 
 from .models import SourceItem
 
@@ -65,16 +65,18 @@ async def search_papers_as_documents(
 
     for hit in hits:
         arxiv_id = hit.get("arxiv_id", "")
-        arxiv_id_clean = arxiv_id.split("v")[0] if arxiv_id and "v" in arxiv_id else arxiv_id
-        source_url = f"https://arxiv.org/pdf/{arxiv_id_clean}.pdf" if arxiv_id_clean else ""
+        title = hit.get("title", "")
+        pdf_url = hit.get("pdf_url", "")
+        source_url = resolve_pdf_source(arxiv_id, pdf_url=pdf_url, title=title)
         doc = Document(
             page_content=hit.get("chunk_text") or hit.get("abstract") or "",
             metadata={
                 "arxiv_id": arxiv_id,
-                "title": hit.get("title", ""),
+                "title": title,
                 "authors": hit.get("authors", ""),
                 "score": hit.get("score", 0.0),
                 "source": source_url,
+                "pdf_url": pdf_url,
                 "section": hit.get("section_name") or hit.get("section_title") or "",
                 "search_mode": "hybrid" if effective_hybrid else "bm25",
                 "top_k": top_k,
@@ -99,12 +101,14 @@ def documents_to_source_items(documents: list[Document]) -> List[SourceItem]:
         authors = doc.metadata.get("authors") or []
         if isinstance(authors, str):
             authors = [a.strip() for a in authors.split(",") if a.strip()]
+        title = doc.metadata.get("title") or ""
+        pdf_url = doc.metadata.get("pdf_url") or ""
         sources.append(
             SourceItem(
                 arxiv_id=arxiv_id,
-                title=doc.metadata.get("title") or "",
+                title=title,
                 authors=authors,
-                url=doc.metadata.get("source") or f"https://arxiv.org/pdf/{arxiv_id.split('v')[0]}.pdf",
+                url=doc.metadata.get("source") or resolve_pdf_source(arxiv_id, pdf_url=pdf_url, title=title),
                 relevance_score=float(doc.metadata.get("score") or 0.0),
             )
         )

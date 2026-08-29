@@ -6,7 +6,7 @@ from langgraph.runtime import Runtime
 
 from ..context import Context
 from ..models import GuardrailScoring
-from ..prompts import GUARDRAIL_PROMPT
+from ..prompts import build_guardrail_prompt
 from ..state import AgentState
 from .utils import get_latest_query
 
@@ -78,7 +78,7 @@ async def ainvoke_guardrail_step(
 
     try:
         # Create guardrail prompt from template
-        guardrail_prompt = GUARDRAIL_PROMPT.format(question=query)
+        guardrail_prompt = build_guardrail_prompt(question=query, domains=runtime.context.domains)
 
         # Get LLM from runtime context
         llm = runtime.context.ollama_client.get_langchain_model(

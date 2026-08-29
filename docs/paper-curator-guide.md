@@ -22,6 +22,11 @@ By default it also pulls configured niche playbooks (`synthetic-population`,
 You can also expand niches on demand with **domain playbooks**
 ([`domain-extension/guide.md`](./domain-extension/guide.md)).
 
+Local PDFs enter through **profile families**: `scientific` (arXiv + local PDFs)
+and `operational` (manuals, forms, instructions such as IRS Pub 596). FAA is
+another domain inside `operational`, not a third family. See
+[`ingestion/`](./ingestion/) for family definitions and the `tools/ingest_local.py` CLI.
+
 ## 2. Main directories
 
 | Path | Role |

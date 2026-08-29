@@ -48,14 +48,16 @@ class RAGPromptBuilder:
             # Get the actual chunk text
             chunk_text = chunk.get("chunk_text", chunk.get("content", ""))
             arxiv_id = chunk.get("arxiv_id", "")
+            title = chunk.get("title", "")
 
-            # Only include minimal metadata - just arxiv_id for citation
-            prompt += f"[{i}. arXiv:{arxiv_id}]\n"
+            # Citation label: title + id when available, otherwise id alone
+            label = f"{title} ({arxiv_id})" if (title and arxiv_id) else (arxiv_id or "Untitled")
+            prompt += f"[{i}. {label}]\n"
             prompt += f"{chunk_text}\n\n"
 
         prompt += f"### Question:\n{query}\n\n"
         prompt += (
-            "### Answer:\nProvide a natural, conversational response (not JSON) and cite sources using [arXiv:id] format.\n\n"
+            "### Answer:\nProvide a natural, conversational response (not JSON) and cite sources using the [number. title (id)] format shown above.\n\n"
         )
 
         return prompt

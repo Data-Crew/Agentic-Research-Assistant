@@ -1,0 +1,433 @@
+# Ingest profile example queries (`POST /api/v1/ask-agentic`)
+
+All examples use the same `AskRequest` fields: `query`, `top_k`, `use_hybrid`,
+`model`, `domains`. Omit `domains` to search the entire mixed index.
+
+`domains` is an **OR/union** filter: chunks tagged with any listed domain are
+eligible.
+
+## Scientific — corpus (`synthetic-population`)
+
+Retrieves the Ye 2009 paper **plus** any arXiv papers already tagged
+`synthetic-population`.
+
+### 1. IPF vs IPU
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "How do IPF and IPU differ, and when should I use each to reconstruct a demographic profile versus synthesize a local population?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["synthetic-population"]
+}'
+```
+
+**Assert:** answer references IPF (iterative proportional fitting) and IPU
+(iterative proportional updating); sources may include `ye-2009-ipu` and arXiv
+papers.
+
+### 2. Household and person attributes
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "How does IPU match both household and person attributes, while IPF only matches household-level attributes?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["synthetic-population"]
+}'
+```
+
+**Assert:** contrast between household-only IPF and joint household/person IPU.
+
+### 3. Simulator prompt/spec
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "Write a prompt and spec for an IPU/IPF synthetic population simulator",
+  "top_k": 8,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["synthetic-population"]
+}'
+```
+
+**Assert:** answer combines methods from multiple `synthetic-population` papers,
+including `ye-2009-ipu`.
+
+### 4. Cross-domain: synthetic population + knowledge graphs
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "Can a knowledge graph schema guide demographic constraints for population synthesis?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["synthetic-population", "knowledge-graphs"]
+}'
+```
+
+**Assert:** union of both niches; the IPU paper may not win `top_k` if
+knowledge-graph chunks rank higher.
+
+## Scientific — document (`ye-2009-ipu`)
+
+Retrieves **only** the Ye 2009 paper.
+
+### 5. Step-by-step IPU from this paper
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "Explain step-by-step how IPU works according to this paper",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["ye-2009-ipu"]
+}'
+```
+
+**Assert:** sources are only `ye-2009-ipu`; answer is grounded in that PDF.
+
+### 6. Idea of the abstract
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "What is the main idea of the abstract?",
+  "top_k": 3,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["ye-2009-ipu"]
+}'
+```
+
+**Assert:** single source `ye-2009-ipu`; summary matches the paper abstract.
+
+### 7. Maricopa County / block-group illustration
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "What Maricopa County / block-group illustration does this paper use?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["ye-2009-ipu"]
+}'
+```
+
+**Assert:** answer references the Maricopa County example and block groups.
+
+### 8. Implementation prompt grounded only in this paper
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "Write an implementation prompt for an IPU solver that is grounded only in this paper",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["ye-2009-ipu"]
+}'
+```
+
+**Assert:** only `ye-2009-ipu` appears in sources.
+
+### 9. What this paper says IPF cannot control
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "What does this paper say IPF cannot control?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["ye-2009-ipu"]
+}'
+```
+
+**Assert:** answer identifies person/household attribute constraints that IPF
+cannot satisfy.
+
+## Scientific — whole index
+
+Omit `domains` to search the full mixed corpus. Expect `cs-ai` papers to
+outrank niche content for generic ML queries.
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "What is iterative proportional fitting?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b"
+}'
+```
+
+**Assert:** answer may draw from `cs-ai` or other domains; `sources` are mixed.
+
+## Operational — corpus (`irs-2025`)
+
+**Requires operational family ingest** (at minimum Pub 596). Later, adding FAA
+uses a **different domain tag**, not a different family.
+
+### 10. Schedule SE
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "When must a taxpayer file Schedule SE?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs-2025"]
+}'
+```
+
+**Assert:** thin until Schedule SE is ingested; if only Pub 596 is present,
+answer may say the topic is not in the indexed Pub 596 content.
+
+### 11. 2025 EIC AGI limits MFJ
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "What are the 2025 EIC AGI limits for married filing jointly by number of qualifying children?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs-2025"]
+}'
+```
+
+**Assert:** answer cites 2025 limits from Pub 596; source is `irs:p596-2025` or
+future `irs:…` docs.
+
+### 12. Rule 8 qualifying child tests
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "What are the 8 qualifying child tests for the EIC?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs-2025"]
+}'
+```
+
+**Assert:** answer lists the eight tests from Pub 596 Chapter 2/3.
+
+### 13. Earned income for EIC vs general income
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "What counts as earned income for EIC versus general income?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs-2025"]
+}'
+```
+
+**Assert:** answer distinguishes earned vs other income per Pub 596.
+
+### 14. Schedule SE vs EIC optional methods
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "What optional methods are available on Schedule SE versus the EIC worksheets?",
+  "top_k": 8,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs-2025"]
+}'
+```
+
+**Assert:** may be thin if Schedule SE is not ingested; Pub 596 can still
+discuss the EIC side.
+
+### 15. Tiebreaker rules for qualifying child
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "What are the tiebreaker rules for a qualifying child?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs-2025"]
+}'
+```
+
+**Assert:** answer references tiebreaker rules in Pub 596.
+
+### 16. Investment income cap 2025
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "What is the 2025 EIC investment income cap?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs-2025"]
+}'
+```
+
+**Assert:** answer gives the 2025 dollar cap from Pub 596.
+
+### 17. EIC age and residency requirements
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "What are the age and residency requirements for the EIC in 2025?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs-2025"]
+}'
+```
+
+**Assert:** answer cites age and residency rules from Pub 596.
+
+## Operational — document (`irs:p596-2025`)
+
+Retrieves **only** Pub 596.
+
+### 18. Chapter 1 rules for everyone
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "Summarize the Chapter 1 rules that apply to everyone for the EIC",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs:p596-2025"]
+}'
+```
+
+**Assert:** single source `irs:p596-2025`; summary of Chapter 1.
+
+### 19. Max EIC amounts 2025
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "What are the maximum EIC amounts for 2025?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs:p596-2025"]
+}'
+```
+
+**Assert:** answer gives dollar amounts from Pub 596; source is `irs:p596-2025`.
+
+### 20. Worksheet A vs B
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "When should a taxpayer use Worksheet A versus Worksheet B for the EIC?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs:p596-2025"]
+}'
+```
+
+**Assert:** distinction between self-employed (Worksheet B) and others
+(Worksheet A).
+
+### 21. Form 8862 / disallowance
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "What does Pub 596 say about Form 8862 and the 2-year and 10-year disallowance rules?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs:p596-2025"]
+}'
+```
+
+**Assert:** only `irs:p596-2025` in sources; answer covers disallowance if
+present in the indexed Pub 596 content.

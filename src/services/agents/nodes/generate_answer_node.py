@@ -6,7 +6,7 @@ from langchain_core.messages import AIMessage
 from langgraph.runtime import Runtime
 
 from ..context import Context
-from ..prompts import GENERATE_ANSWER_PROMPT
+from ..prompts import build_generate_answer_prompt
 from ..state import AgentState
 from .utils import get_latest_context, get_latest_query
 
@@ -74,9 +74,10 @@ async def ainvoke_generate_answer_step(
 
     try:
         # Create answer generation prompt from template
-        answer_prompt = GENERATE_ANSWER_PROMPT.format(
-            context=context,
+        answer_prompt = build_generate_answer_prompt(
             question=question,
+            context=context,
+            domains=runtime.context.domains,
         )
 
         # Get LLM from runtime context

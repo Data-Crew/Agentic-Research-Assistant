@@ -64,6 +64,7 @@ class OpenSearchClient:
         results = {}
         results["hybrid_index"] = self._create_hybrid_index(force)
         results["domains_mapping"] = self._ensure_domains_mapping()
+        results["pdf_url_mapping"] = self._ensure_pdf_url_mapping()
         results["rrf_pipeline"] = self._create_rrf_pipeline(force)
         return results
 
@@ -112,6 +113,25 @@ class OpenSearchClient:
             return True
         except Exception as e:
             logger.error(f"Error ensuring domains mapping: {e}")
+            raise
+
+    def _ensure_pdf_url_mapping(self) -> bool:
+        """Add pdf_url keyword field to an existing hybrid index (idempotent)."""
+        try:
+            if not self.client.indices.exists(index=self.index_name):
+                return False
+            mapping = self.client.indices.get_mapping(index=self.index_name)
+            properties = mapping.get(self.index_name, {}).get("mappings", {}).get("properties", {})
+            if "pdf_url" in properties:
+                return False
+            self.client.indices.put_mapping(
+                index=self.index_name,
+                body={"properties": {"pdf_url": {"type": "keyword"}}},
+            )
+            logger.info("Added pdf_url keyword mapping to %s", self.index_name)
+            return True
+        except Exception as e:
+            logger.error(f"Error ensuring pdf_url mapping: {e}")
             raise
 
     def _create_rrf_pipeline(self, force: bool = False) -> bool:

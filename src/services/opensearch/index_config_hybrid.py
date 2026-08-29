@@ -61,6 +61,7 @@ ARXIV_PAPERS_CHUNKS_MAPPING = {
             "abstract": {"type": "text", "analyzer": "text_analyzer"},
             "categories": {"type": "keyword"},
             "domains": {"type": "keyword"},
+            "pdf_url": {"type": "keyword"},
             "published_date": {"type": "date"},
             "section_title": {"type": "keyword"},
             "embedding_model": {"type": "keyword"},

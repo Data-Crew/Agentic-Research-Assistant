@@ -1,11 +1,11 @@
 import logging
 from typing import Optional
 
-from telegram import Update
-from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
-
 from src.schemas.api.ask import AskRequest, AskResponse
 from src.schemas.api.search import HybridSearchRequest
+from src.services.source_resolver import resolve_pdf_source
+from telegram import Update
+from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +117,8 @@ class TelegramBot:
             for idx, hit in enumerate(unique_papers, 1):
                 title = hit.get("title", "Untitled")
                 arxiv_id = hit.get("arxiv_id", "")
-                url = f"https://arxiv.org/abs/{arxiv_id}"
+                pdf_url = hit.get("pdf_url", "")
+                url = resolve_pdf_source(arxiv_id, pdf_url=pdf_url, title=title)
                 response += f"{idx}. {title}\n{url}\n\n"
 
             await update.message.reply_text(response, disable_web_page_preview=True)
@@ -170,15 +171,18 @@ class TelegramBot:
             sources_set = set()
             for hit in search_results.get("hits", []):
                 arxiv_id = hit.get("arxiv_id", "")
+                title = hit.get("title", "")
+                pdf_url = hit.get("pdf_url", "")
                 chunks.append(
                     {
                         "arxiv_id": arxiv_id,
                         "chunk_text": hit.get("chunk_text", hit.get("abstract", "")),
+                        "title": title,
+                        "pdf_url": pdf_url,
                     }
                 )
                 if arxiv_id:
-                    arxiv_id_clean = arxiv_id.split("v")[0] if "v" in arxiv_id else arxiv_id
-                    sources_set.add(f"https://arxiv.org/pdf/{arxiv_id_clean}.pdf")
+                    sources_set.add(resolve_pdf_source(arxiv_id, pdf_url=pdf_url, title=title))
 
             sources = list(sources_set)
 
@@ -219,8 +223,7 @@ class TelegramBot:
         if response.sources:
             message += "\n*Sources:*\n"
             for idx, source_url in enumerate(response.sources[:5], 1):
-                arxiv_id = source_url.split("/")[-1].replace(".pdf", "")
-                message += f"{idx}. https://arxiv.org/abs/{arxiv_id}\n"
+                message += f"{idx}. {source_url}\n"
 
         # Send (try markdown, fallback to plain)
         try:

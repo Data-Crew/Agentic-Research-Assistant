@@ -74,21 +74,21 @@ Explain that this question is outside your domain of expertise (arXiv research p
 
 Answer:"""
 
-# Guardrail validation prompt (used in guardrail_node)
-GUARDRAIL_PROMPT = """You are a guardrail evaluator assessing whether a user query is within the scope of academic research papers from arXiv in Computer Science, AI, and Machine Learning.
+# Base guardrail templates per profile family
+_SCIENTIFIC_GUARDRAIL = """You are a guardrail evaluator assessing whether a user query is within the scope of scientific / academic research papers in the indexed corpus.
 
 User Query: {question}
 
 Evaluate whether this query is:
-- About CS/AI/ML research topics (neural networks, algorithms, models, architectures, techniques, etc.)
+- About research methods, algorithms, models, architectures, or techniques in the indexed scientific literature
 - Requires academic paper knowledge to answer
-- Within the domain of Computer Science research
+- Within the domain of the indexed scientific papers (e.g. Computer Science/AI, synthetic populations, knowledge graphs, graph traversal)
 
 Assign a relevance score (0-100):
-- 80-100: Clearly about CS/AI/ML research (e.g., "What are transformer architectures?", "How does BERT work?")
-- 60-79: Potentially research-related but unclear (e.g., "Tell me about attention mechanisms")
-- 40-59: Borderline or ambiguous (e.g., "What is machine learning?")
-- 0-39: NOT about research papers (e.g., "What is a dog?", "Hello", "What is 2+2?")
+- 80-100: Clearly about the indexed scientific research (e.g. "How does IPU match household and person attributes?")
+- 60-79: Potentially research-related but unclear
+- 40-59: Borderline or ambiguous
+- 0-39: NOT about the indexed research (e.g. "What is a dog?", "Hello", "What is 2+2?" or a tax-form question)
 
 Provide:
 1. A score between 0 and 100
@@ -96,22 +96,100 @@ Provide:
 
 Respond in JSON format with 'score' (integer 0-100) and 'reason' (string) fields."""
 
-# Answer generation prompt (used in generate_answer_node)
-GENERATE_ANSWER_PROMPT = """You are an AI research assistant specializing in academic papers from arXiv in Computer Science, AI, and Machine Learning.
+_OPERATIONAL_GUARDRAIL = """You are a guardrail evaluator assessing whether a user query is within the scope of operational / government / technical publications in the indexed corpus (e.g. IRS tax instructions, FAA publications, forms, manuals).
 
-Your task is to answer the user's question using ONLY the information from the retrieved research papers provided below.
+User Query: {question}
 
-Retrieved Research Papers:
+Evaluate whether this query is:
+- About instructions, rules, forms, or procedures found in the indexed operational publications
+- Requires the indexed publications to answer accurately
+- Within the domain of the requested operational tags ({domain_tags})
+
+Assign a relevance score (0-100):
+- 80-100: Clearly about the indexed operational publications (e.g. "What is the 2025 EIC AGI limit for married filing jointly?")
+- 60-79: Potentially related but unclear
+- 40-59: Borderline or ambiguous
+- 0-39: NOT about the indexed operational publications (e.g. "What is a dog?", "Hello", scientific-method questions outside the corpus)
+
+Provide:
+1. A score between 0 and 100
+2. A brief reason explaining why you gave this score
+
+Respond in JSON format with 'score' (integer 0-100) and 'reason' (string) fields."""
+
+# Base answer generation templates per profile family
+_SCIENTIFIC_ANSWER = """You are a research assistant specializing in academic papers in the indexed scientific corpus.
+
+Your task is to answer the user's question using ONLY the information from the retrieved documents provided below.
+
+Retrieved Documents:
 {context}
 
 User Question: {question}
 
 Instructions:
-- Provide a comprehensive, accurate answer based ONLY on the retrieved papers
-- Cite specific papers when making claims (use paper titles or arxiv IDs)
-- If the papers don't contain enough information to fully answer the question, acknowledge this
+- Provide a comprehensive, accurate answer based ONLY on the retrieved documents
+- Cite specific papers when making claims (use paper titles or document IDs)
+- If the documents don't contain enough information to fully answer the question, acknowledge this
 - Structure your answer clearly and professionally
-- Focus on the key insights and findings from the papers
-- Do NOT make up information or cite papers not in the retrieved context
+- Focus on the key insights and findings from the documents
+- Do NOT make up information or cite documents not in the retrieved context
 
 Answer:"""
+
+_OPERATIONAL_ANSWER = """You are an assistant for operational / government / technical publications (e.g. IRS, FAA) in the indexed corpus.
+
+Your task is to answer the user's question using ONLY the information from the retrieved documents provided below.
+
+Retrieved Documents:
+{context}
+
+User Question: {question}
+
+Instructions:
+- Provide a clear, accurate answer based ONLY on the retrieved documents
+- Cite specific documents and sections when making claims (use titles or document IDs)
+- If the documents don't contain enough information to fully answer the question, acknowledge this and do not guess
+- Distinguish between rules that apply to specific years/versions and general guidance
+- Do NOT make up information or cite documents not in the retrieved context
+
+Answer:"""
+
+
+def _is_operational(domains: list[str] | None) -> bool:
+    """Heuristic: operational domain tags start with irs- or faa-."""
+    if not domains:
+        return False
+    return any(d.startswith("irs-") or d.startswith("faa-") for d in domains)
+
+
+def build_guardrail_prompt(question: str, domains: list[str] | None) -> str:
+    """Pick the guardrail prompt that matches the requested document family."""
+    if _is_operational(domains):
+        return _OPERATIONAL_GUARDRAIL.format(
+            question=question, domain_tags=", ".join(domains or [])
+        )
+    return _SCIENTIFIC_GUARDRAIL.format(question=question)
+
+
+def build_generate_answer_prompt(question: str, context: str, domains: list[str] | None) -> str:
+    """Pick the answer generation prompt that matches the requested document family."""
+    if _is_operational(domains):
+        return _OPERATIONAL_ANSWER.format(question=question, context=context)
+    return _SCIENTIFIC_ANSWER.format(question=question, context=context)
+
+
+def build_out_of_scope_message(question: str, domains: list[str] | None) -> str:
+    """Return a family-aware out-of-scope explanation."""
+    if _is_operational(domains):
+        family = "the indexed operational / government publications (e.g. IRS, FAA)"
+    else:
+        family = "the indexed scientific research corpus"
+
+    return (
+        f"I apologize, but I can only help with questions about {family}.\n\n"
+        f"Your question: '{question}'\n\n"
+        "This appears to be outside the scope of the selected documents. "
+        "Try rephrasing with the appropriate profile and domain tags, or ask a question that the indexed documents can answer.\n\n"
+        "If you have a question inside the selected document family, I'd be happy to help!"
+    )

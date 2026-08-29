@@ -20,10 +20,15 @@ agentic-playbooks/
 │   └── domains/              # YAML consumed by tools/extend_domain.py
 │       ├── _template.yaml
 │       └── *.yaml
+├── ingest-profiles/          # add local PDFs to a profile family
+│   ├── PROMPT.md             # process: one family, one run
+│   └── EXAMPLE-INVOCATION-*.md  # scientific / operational examples
 └── skills/                   # how to *run* playbooks (loop, council, …)
     ├── README.md
     ├── domain-extension-loop/
-    └── domain-extension-council/
+    ├── domain-extension-council/
+    ├── domain-extension-onboard/
+    └── ingest-profiles-onboard/
 ```
 
 Future playbooks as siblings under `domain-extension/`, with matching entries
@@ -51,4 +56,17 @@ under `specs/` and `skills/` when useful.
 | `skills/domain-extension-council/` | Multi-perspective review against the SPEC |
 | `tools/extend_domain.py` | Load YAML and ingest matching arXiv papers |
 
-Full operator guide: [`docs/domain-extension/guide.md`](../docs/domain-extension/guide.md).
+## Ingest profiles
+
+| Asset | Role |
+|---|---|
+| `specs/ingest-profiles/SPEC.md` | Acceptance for adding local PDFs to a profile family |
+| `ingest-profiles/PROMPT.md` | Ingest one family, one run, dry-run first |
+| `ingest-profiles/EXAMPLE-INVOCATION-*.md` | Scientific and operational copy-paste invocations |
+| `skills/ingest-profiles-onboard/SKILL.md` | End-to-end: dry-run → optional ingest → verify |
+| `tools/ingest_local.py` | Local-PDF source into `scientific` or `operational` |
+
+Use this for local PDFs today. The `operational` family is local-PDF-only until a
+DAG exists; `scientific` already has the arXiv DAG.
+
+Full operator guide: [`docs/ingestion/local-source.md`](../docs/ingestion/local-source.md) and [`docs/ingestion/profiles.md`](../docs/ingestion/profiles.md).

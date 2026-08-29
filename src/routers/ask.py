@@ -8,6 +8,7 @@ from fastapi.responses import StreamingResponse
 from src.dependencies import CacheDep, EmbeddingsDep, LangfuseDep, OllamaDep, OpenSearchDep
 from src.schemas.api.ask import AskRequest, AskResponse
 from src.services.langfuse.tracer import RAGTracer
+from src.services.source_resolver import resolve_pdf_source
 
 logger = logging.getLogger(__name__)
 
@@ -57,19 +58,22 @@ async def _prepare_chunks_and_sources(
 
         for hit in search_results.get("hits", []):
             arxiv_id = hit.get("arxiv_id", "")
+            title = hit.get("title", "")
+            pdf_url = hit.get("pdf_url", "")
 
             # Minimal chunk data for LLM
             chunks.append(
                 {
                     "arxiv_id": arxiv_id,
                     "chunk_text": hit.get("chunk_text", hit.get("abstract", "")),
+                    "title": title,
+                    "pdf_url": pdf_url,
                 }
             )
 
             if arxiv_id:
                 arxiv_ids.append(arxiv_id)
-                arxiv_id_clean = arxiv_id.split("v")[0] if "v" in arxiv_id else arxiv_id
-                sources_set.add(f"https://arxiv.org/pdf/{arxiv_id_clean}.pdf")
+                sources_set.add(resolve_pdf_source(arxiv_id, pdf_url=pdf_url, title=title))
 
         # End search span with essential metadata
         rag_tracer.end_search(search_span, chunks, arxiv_ids, search_results.get("total", 0))
