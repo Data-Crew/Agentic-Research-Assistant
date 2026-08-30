@@ -6,12 +6,40 @@ All examples use the same `AskRequest` fields: `query`, `top_k`, `use_hybrid`,
 `domains` is an **OR/union** filter: chunks tagged with any listed domain are
 eligible.
 
+## How to use these examples
+
+Every example is shown in two forms:
+
+- **curl** — copy-paste the bash block into a terminal.
+- **FastAPI / Swagger UI** — copy the `JSON body` block, open
+  `http://localhost:8000/docs`, pick `POST /api/v1/ask-agentic`, click
+  **Try it out**, paste the JSON, and click **Execute**.
+
+`domains` is an OR/union filter: chunks tagged with any of the listed domains
+are eligible. Omit `domains` to search the whole mixed index.
+
+---
+
 ## Scientific — corpus (`synthetic-population`)
 
 Retrieves the Ye 2009 paper **plus** any arXiv papers already tagged
 `synthetic-population`.
 
 ### 1. IPF vs IPU
+
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "How do IPF and IPU differ, and when should I use each to reconstruct a demographic profile versus synthesize a local population?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["synthetic-population"]
+}
+```
+
+**curl:**
 
 ```bash
 curl -X 'POST' \
@@ -33,6 +61,20 @@ papers.
 
 ### 2. Household and person attributes
 
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "How does IPU match both household and person attributes, while IPF only matches household-level attributes?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["synthetic-population"]
+}
+```
+
+**curl:**
+
 ```bash
 curl -X 'POST' \
   'http://localhost:8000/api/v1/ask-agentic' \
@@ -50,6 +92,20 @@ curl -X 'POST' \
 **Assert:** contrast between household-only IPF and joint household/person IPU.
 
 ### 3. Simulator prompt/spec
+
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "Write a prompt and spec for an IPU/IPF synthetic population simulator",
+  "top_k": 8,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["synthetic-population"]
+}
+```
+
+**curl:**
 
 ```bash
 curl -X 'POST' \
@@ -69,6 +125,20 @@ curl -X 'POST' \
 including `ye-2009-ipu`.
 
 ### 4. Cross-domain: synthetic population + knowledge graphs
+
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "Can a knowledge graph schema guide demographic constraints for population synthesis?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["synthetic-population", "knowledge-graphs"]
+}
+```
+
+**curl:**
 
 ```bash
 curl -X 'POST' \
@@ -93,6 +163,20 @@ Retrieves **only** the Ye 2009 paper.
 
 ### 5. Step-by-step IPU from this paper
 
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "Explain step-by-step how IPU works according to this paper",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["ye-2009-ipu"]
+}
+```
+
+**curl:**
+
 ```bash
 curl -X 'POST' \
   'http://localhost:8000/api/v1/ask-agentic' \
@@ -110,6 +194,20 @@ curl -X 'POST' \
 **Assert:** sources are only `ye-2009-ipu`; answer is grounded in that PDF.
 
 ### 6. Idea of the abstract
+
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "What is the main idea of the abstract?",
+  "top_k": 3,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["ye-2009-ipu"]
+}
+```
+
+**curl:**
 
 ```bash
 curl -X 'POST' \
@@ -129,6 +227,20 @@ curl -X 'POST' \
 
 ### 7. Maricopa County / block-group illustration
 
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "What Maricopa County / block-group illustration does this paper use?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["ye-2009-ipu"]
+}
+```
+
+**curl:**
+
 ```bash
 curl -X 'POST' \
   'http://localhost:8000/api/v1/ask-agentic' \
@@ -147,6 +259,20 @@ curl -X 'POST' \
 
 ### 8. Implementation prompt grounded only in this paper
 
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "Write an implementation prompt for an IPU solver that is grounded only in this paper",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["ye-2009-ipu"]
+}
+```
+
+**curl:**
+
 ```bash
 curl -X 'POST' \
   'http://localhost:8000/api/v1/ask-agentic' \
@@ -164,6 +290,20 @@ curl -X 'POST' \
 **Assert:** only `ye-2009-ipu` appears in sources.
 
 ### 9. What this paper says IPF cannot control
+
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "What does this paper say IPF cannot control?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["ye-2009-ipu"]
+}
+```
+
+**curl:**
 
 ```bash
 curl -X 'POST' \
@@ -209,6 +349,20 @@ uses a **different domain tag**, not a different family.
 
 ### 10. Schedule SE
 
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "When must a taxpayer file Schedule SE?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs-2025"]
+}
+```
+
+**curl:**
+
 ```bash
 curl -X 'POST' \
   'http://localhost:8000/api/v1/ask-agentic' \
@@ -227,6 +381,20 @@ curl -X 'POST' \
 answer may say the topic is not in the indexed Pub 596 content.
 
 ### 11. 2025 EIC AGI limits MFJ
+
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "What are the 2025 EIC AGI limits for married filing jointly by number of qualifying children?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs-2025"]
+}
+```
+
+**curl:**
 
 ```bash
 curl -X 'POST' \
@@ -247,6 +415,20 @@ future `irs:…` docs.
 
 ### 12. Rule 8 qualifying child tests
 
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "What are the 8 qualifying child tests for the EIC?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs-2025"]
+}
+```
+
+**curl:**
+
 ```bash
 curl -X 'POST' \
   'http://localhost:8000/api/v1/ask-agentic' \
@@ -265,6 +447,20 @@ curl -X 'POST' \
 
 ### 13. Earned income for EIC vs general income
 
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "What counts as earned income for EIC versus general income?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs-2025"]
+}
+```
+
+**curl:**
+
 ```bash
 curl -X 'POST' \
   'http://localhost:8000/api/v1/ask-agentic' \
@@ -282,6 +478,20 @@ curl -X 'POST' \
 **Assert:** answer distinguishes earned vs other income per Pub 596.
 
 ### 14. Schedule SE vs EIC optional methods
+
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "What optional methods are available on Schedule SE versus the EIC worksheets?",
+  "top_k": 8,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs-2025"]
+}
+```
+
+**curl:**
 
 ```bash
 curl -X 'POST' \
@@ -302,6 +512,20 @@ discuss the EIC side.
 
 ### 15. Tiebreaker rules for qualifying child
 
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "What are the tiebreaker rules for a qualifying child?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs-2025"]
+}
+```
+
+**curl:**
+
 ```bash
 curl -X 'POST' \
   'http://localhost:8000/api/v1/ask-agentic' \
@@ -320,6 +544,20 @@ curl -X 'POST' \
 
 ### 16. Investment income cap 2025
 
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "What is the 2025 EIC investment income cap?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs-2025"]
+}
+```
+
+**curl:**
+
 ```bash
 curl -X 'POST' \
   'http://localhost:8000/api/v1/ask-agentic' \
@@ -337,6 +575,20 @@ curl -X 'POST' \
 **Assert:** answer gives the 2025 dollar cap from Pub 596.
 
 ### 17. EIC age and residency requirements
+
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "What are the age and residency requirements for the EIC in 2025?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs-2025"]
+}
+```
+
+**curl:**
 
 ```bash
 curl -X 'POST' \
@@ -360,6 +612,20 @@ Retrieves **only** Pub 596.
 
 ### 18. Chapter 1 rules for everyone
 
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "Summarize the Chapter 1 rules that apply to everyone for the EIC",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs:p596-2025"]
+}
+```
+
+**curl:**
+
 ```bash
 curl -X 'POST' \
   'http://localhost:8000/api/v1/ask-agentic' \
@@ -377,6 +643,20 @@ curl -X 'POST' \
 **Assert:** single source `irs:p596-2025`; summary of Chapter 1.
 
 ### 19. Max EIC amounts 2025
+
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "What are the maximum EIC amounts for 2025?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs:p596-2025"]
+}
+```
+
+**curl:**
 
 ```bash
 curl -X 'POST' \
@@ -396,6 +676,20 @@ curl -X 'POST' \
 
 ### 20. Worksheet A vs B
 
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "When should a taxpayer use Worksheet A versus Worksheet B for the EIC?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs:p596-2025"]
+}
+```
+
+**curl:**
+
 ```bash
 curl -X 'POST' \
   'http://localhost:8000/api/v1/ask-agentic' \
@@ -414,6 +708,20 @@ curl -X 'POST' \
 (Worksheet A).
 
 ### 21. Form 8862 / disallowance
+
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "What does Pub 596 say about Form 8862 and the 2-year and 10-year disallowance rules?",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs:p596-2025"]
+}
+```
+
+**curl:**
 
 ```bash
 curl -X 'POST' \
