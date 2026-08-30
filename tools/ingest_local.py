@@ -368,6 +368,8 @@ async def parse_and_index(
         repo = PaperRepository(session)
         stored = repo.upsert(paper_create)
         paper_data["id"] = str(stored.id)
+        # Postgres merges domains on re-ingest; OpenSearch must see the union.
+        paper_data["domains"] = stored.domains
 
     if args.skip_index:
         return {
