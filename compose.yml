@@ -155,6 +155,30 @@ services:
     networks:
       - ara-network
 
+  ingest:
+    build: .
+    container_name: ara-ingest
+    profiles:
+      - ingest
+    depends_on:
+      postgres:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      - POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@postgres:5432/rag_db
+      - OPENSEARCH__HOST=http://opensearch:9200
+      - OLLAMA_HOST=http://ollama:11434
+    volumes:
+      - ./src:/app/src
+      - ./tools:/app/tools
+    entrypoint: ["uv", "run", "python"]
+    command: ["tools/ingest_local.py", "--help"]
+    networks:
+      - ara-network
+
   postgres:
     image: postgres:16-alpine
     container_name: ara-postgres
