@@ -157,10 +157,11 @@ Answer:"""
 
 
 def _is_operational(domains: list[str] | None) -> bool:
-    """Heuristic: operational domain tags start with irs- or faa-."""
+    """Heuristic: operational domain/corpus tags and doc ids start with irs- / faa- or irs: / faa:."""
     if not domains:
         return False
-    return any(d.startswith("irs-") or d.startswith("faa-") for d in domains)
+    operational_prefixes = ("irs-", "irs:", "faa-", "faa:")
+    return any(any(d.startswith(p) for p in operational_prefixes) for d in domains)
 
 
 def build_guardrail_prompt(question: str, domains: list[str] | None) -> str:
