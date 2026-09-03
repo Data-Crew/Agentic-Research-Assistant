@@ -22,7 +22,7 @@ Follow agentic-playbooks/ingest-profiles/PROMPT.md and satisfy
 agentic-playbooks/specs/ingest-profiles/SPEC.md to add one local PDF to the
 operational profile family.
 
-PDF path: /home/federico/Downloads/p596.pdf
+PDF path: data/ingest_pdfs/operational/p596.pdf
 Profile: operational
 Domains: irs-2025
 Doc id: irs:p596-2025
@@ -36,7 +36,7 @@ be at least 50):
 ```bash
 uv run python tools/ingest_local.py \
   --profile operational \
-  --pdf /home/federico/Downloads/p596.pdf \
+  --pdf data/ingest_pdfs/operational/p596.pdf \
   --domains irs-2025 \
   --doc-id irs:p596-2025 \
   --dry-run
@@ -49,7 +49,7 @@ POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432
 OPENSEARCH__HOST=http://localhost:9200 \
 uv run python tools/ingest_local.py \
   --profile operational \
-  --pdf /home/federico/Downloads/p596.pdf \
+  --pdf data/ingest_pdfs/operational/p596.pdf \
   --domains irs-2025 \
   --doc-id irs:p596-2025
 ```

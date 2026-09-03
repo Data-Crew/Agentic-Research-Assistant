@@ -10,7 +10,7 @@ Examples:
   # Scientific family (Ye 2009 IPU)
   uv run python tools/ingest_local.py \
     --profile scientific \
-    --pdf /home/federico/Downloads/Methodology_to_match_distributions_of_both_househo.pdf \
+    --pdf data/ingest_pdfs/scientific/Methodology_to_match_distributions_of_both_househo.pdf \
     --domains synthetic-population \
     --doc-id ye-2009-ipu \
     --dry-run
@@ -18,7 +18,7 @@ Examples:
   # Operational family (IRS Pub 596)
   uv run python tools/ingest_local.py \
     --profile operational \
-    --pdf /home/federico/Downloads/p596.pdf \
+    --pdf data/ingest_pdfs/operational/p596.pdf \
     --domains irs-2025 \
     --doc-id irs:p596-2025 \
     --dry-run
@@ -28,7 +28,7 @@ Examples:
   OPENSEARCH__HOST=http://localhost:9200 \
   uv run python tools/ingest_local.py \
     --profile operational \
-    --pdf /home/federico/Downloads/p596.pdf \
+    --pdf data/ingest_pdfs/operational/p596.pdf \
     --domains irs-2025 \
     --doc-id irs:p596-2025
 """

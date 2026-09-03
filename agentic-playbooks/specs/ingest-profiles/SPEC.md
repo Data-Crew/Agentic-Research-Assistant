@@ -85,7 +85,7 @@ Command (scientific example):
 ```bash
 uv run python tools/ingest_local.py \
   --profile scientific \
-  --pdf /home/federico/Downloads/Methodology_to_match_distributions_of_both_househo.pdf \
+  --pdf data/ingest_pdfs/scientific/Methodology_to_match_distributions_of_both_househo.pdf \
   --domains synthetic-population \
   --doc-id ye-2009-ipu \
   --dry-run

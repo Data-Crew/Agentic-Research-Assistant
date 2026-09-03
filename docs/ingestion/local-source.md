@@ -24,7 +24,7 @@ protocols (human-in-the-loop examples) live in `data/curator-protocols/`.
 ```bash
 uv run python tools/ingest_local.py \
   --profile scientific \
-  --pdf /home/federico/Downloads/Methodology_to_match_distributions_of_both_househo.pdf \
+  --pdf data/ingest_pdfs/scientific/Methodology_to_match_distributions_of_both_househo.pdf \
   --domains synthetic-population \
   --doc-id ye-2009-ipu \
   --dry-run
@@ -37,7 +37,7 @@ POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432
 OPENSEARCH__HOST=http://localhost:9200 \
 uv run python tools/ingest_local.py \
   --profile scientific \
-  --pdf /home/federico/Downloads/Methodology_to_match_distributions_of_both_househo.pdf \
+  --pdf data/ingest_pdfs/scientific/Methodology_to_match_distributions_of_both_househo.pdf \
   --domains synthetic-population \
   --doc-id ye-2009-ipu
 ```
@@ -165,7 +165,7 @@ docker compose run --rm \
 ```bash
 uv run python tools/ingest_local.py \
   --profile operational \
-  --dir /home/federico/Downloads/irs-pubs \
+  --dir data/ingest_pdfs/operational/irs-pubs \
   --include "p596.pdf" \
   --exclude "*draft*" \
   --domains irs-2025 \
