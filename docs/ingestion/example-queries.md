@@ -752,7 +752,7 @@ Requires `i1040sf.pdf` to be ingested as `irs:i1040sf-2025`.
 
 ```json
 {
-  "query": "What are the main concepts and rules in Schedule F (Form 1040, Profit or Loss From Farming)? List them with a short description.",
+  "query": "What are the main or most relevant concepts in Schedule F (Form 1040)? Provide a list. Use examples from EIC such as Qualifying child, Filing Status, and Earned Income as a reference for the type of concepts to look for, but focus on Schedule F.",
   "top_k": 5,
   "use_hybrid": true,
   "model": "llama3.2:1b",
@@ -768,7 +768,7 @@ curl -X 'POST' \
   -H 'accept: application/json' \
   -H 'Content-Type: application/json' \
   -d '{
-  "query": "What are the main concepts and rules in Schedule F (Form 1040, Profit or Loss From Farming)? List them with a short description.",
+  "query": "What are the main or most relevant concepts in Schedule F (Form 1040)? Provide a list. Use examples from EIC such as Qualifying child, Filing Status, and Earned Income as a reference for the type of concepts to look for, but focus on Schedule F.",
   "top_k": 5,
   "use_hybrid": true,
   "model": "llama3.2:1b",
@@ -785,7 +785,7 @@ accounting methods, etc.) and rules from `irs:i1040sf-2025`.
 
 ```json
 {
-  "query": "Using the EDCT curator protocol format (YAML + markdown dyad), write a curation protocol for the main concepts and rules in Schedule F (Form 1040). Include diverse instance_type values ('concept' and 'rule').",
+  "query": "Using the EDCT curator protocol example (dyad of YAML + markdown), write a curation protocol for a group of relevant Schedule F (Form 1040) concepts and rules. Ensure a diverse mix of instance_type values, including both 'concept' and 'rule'.",
   "top_k": 8,
   "use_hybrid": true,
   "model": "llama3.2:1b",
@@ -801,7 +801,7 @@ curl -X 'POST' \
   -H 'accept: application/json' \
   -H 'Content-Type: application/json' \
   -d '{
-  "query": "Using the EDCT curator protocol format (YAML + markdown dyad), write a curation protocol for the main concepts and rules in Schedule F (Form 1040). Include diverse instance_type values ('concept' and 'rule').",
+  "query": "Using the EDCT curator protocol example (dyad of YAML + markdown), write a curation protocol for a group of relevant Schedule F (Form 1040) concepts and rules. Ensure a diverse mix of instance_type values, including both 'concept' and 'rule'.",
   "top_k": 8,
   "use_hybrid": true,
   "model": "llama3.2:1b",
