@@ -18,6 +18,16 @@ Every example is shown in two forms:
 `domains` is an OR/union filter: chunks tagged with any of the listed domains
 are eligible. Omit `domains` to search the whole mixed index.
 
+### Model sizes
+
+Most examples use `llama3.2:1b`. The Schedule F concept-extraction and
+protocol-generation examples use `llama3.2:3b` for better structured output;
+pull it before running them:
+
+```bash
+ollama pull llama3.2:3b
+```
+
 ---
 
 ## Scientific — corpus (`synthetic-population`)
@@ -752,10 +762,10 @@ Requires `i1040sf.pdf` to be ingested as `irs:i1040sf-2025`.
 
 ```json
 {
-  "query": "What are the main or most relevant concepts in Schedule F (Form 1040)? Provide a list. Use examples from EIC such as Qualifying child, Filing Status, and Earned Income as a reference for the type of concepts to look for, but focus on Schedule F.",
+  "query": "What are the main concept classes or named topics in Schedule F (Form 1040)? Suggest a concise list of the most relevant concepts as named classes (e.g., GrossFarmIncome, FarmExpenses, CashAccounting, MaterialParticipation) with a one-sentence description for each. Do not list every procedural rule; focus on the key concepts that define the form.",
   "top_k": 5,
   "use_hybrid": true,
-  "model": "llama3.2:1b",
+  "model": "llama3.2:3b",
   "domains": ["irs:i1040sf-2025"]
 }
 ```
@@ -768,10 +778,10 @@ curl -X 'POST' \
   -H 'accept: application/json' \
   -H 'Content-Type: application/json' \
   -d '{
-  "query": "What are the main or most relevant concepts in Schedule F (Form 1040)? Provide a list. Use examples from EIC such as Qualifying child, Filing Status, and Earned Income as a reference for the type of concepts to look for, but focus on Schedule F.",
+  "query": "What are the main concept classes or named topics in Schedule F (Form 1040)? Suggest a concise list of the most relevant concepts as named classes (e.g., GrossFarmIncome, FarmExpenses, CashAccounting, MaterialParticipation) with a one-sentence description for each. Do not list every procedural rule; focus on the key concepts that define the form.",
   "top_k": 5,
   "use_hybrid": true,
-  "model": "llama3.2:1b",
+  "model": "llama3.2:3b",
   "domains": ["irs:i1040sf-2025"]
 }'
 ```
@@ -788,7 +798,7 @@ accounting methods, etc.) and rules from `irs:i1040sf-2025`.
   "query": "Following the EDCT curator protocol example indexed in the corpus, write a dyad curation protocol (YAML + markdown) for a group of relevant Schedule F (Form 1040) concepts and rules. Include a diverse mix of instance_type values, with both 'concept' and 'rule' entries.",
   "top_k": 10,
   "use_hybrid": true,
-  "model": "llama3.2:1b",
+  "model": "llama3.2:3b",
   "domains": ["irs:i1040sf-2025", "faa-curator"]
 }
 ```
@@ -804,7 +814,7 @@ curl -X 'POST' \
   "query": "Following the EDCT curator protocol example indexed in the corpus, write a dyad curation protocol (YAML + markdown) for a group of relevant Schedule F (Form 1040) concepts and rules. Include a diverse mix of instance_type values, with both 'concept' and 'rule' entries.",
   "top_k": 10,
   "use_hybrid": true,
-  "model": "llama3.2:1b",
+  "model": "llama3.2:3b",
   "domains": ["irs:i1040sf-2025", "faa-curator"]
 }'
 ```
