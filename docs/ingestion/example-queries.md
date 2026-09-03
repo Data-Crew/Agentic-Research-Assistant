@@ -785,11 +785,11 @@ accounting methods, etc.) and rules from `irs:i1040sf-2025`.
 
 ```json
 {
-  "query": "Use the EDCT curator protocol file `docs/ingestion/curator-protocols/faa/edct_curator_protocol.yaml` and the example digest `docs/ingestion/curator-protocols/faa/edct_digest_jo_7110_65bb.md` as the format reference. Write a dyad curation protocol (YAML + markdown) for a group of relevant Schedule F (Form 1040) concepts and rules. Include a diverse mix of instance_type values, with both 'concept' and 'rule' entries.",
-  "top_k": 8,
+  "query": "Following the EDCT curator protocol example indexed in the corpus, write a dyad curation protocol (YAML + markdown) for a group of relevant Schedule F (Form 1040) concepts and rules. Include a diverse mix of instance_type values, with both 'concept' and 'rule' entries.",
+  "top_k": 10,
   "use_hybrid": true,
   "model": "llama3.2:1b",
-  "domains": ["irs:i1040sf-2025"]
+  "domains": ["irs:i1040sf-2025", "faa-curator"]
 }
 ```
 
@@ -801,18 +801,14 @@ curl -X 'POST' \
   -H 'accept: application/json' \
   -H 'Content-Type: application/json' \
   -d '{
-  "query": "Use the EDCT curator protocol file `docs/ingestion/curator-protocols/faa/edct_curator_protocol.yaml` and the example digest `docs/ingestion/curator-protocols/faa/edct_digest_jo_7110_65bb.md` as the format reference. Write a dyad curation protocol (YAML + markdown) for a group of relevant Schedule F (Form 1040) concepts and rules. Include a diverse mix of instance_type values, with both 'concept' and 'rule' entries.",
-  "top_k": 8,
+  "query": "Following the EDCT curator protocol example indexed in the corpus, write a dyad curation protocol (YAML + markdown) for a group of relevant Schedule F (Form 1040) concepts and rules. Include a diverse mix of instance_type values, with both 'concept' and 'rule' entries.",
+  "top_k": 10,
   "use_hybrid": true,
   "model": "llama3.2:1b",
-  "domains": ["irs:i1040sf-2025"]
+  "domains": ["irs:i1040sf-2025", "faa-curator"]
 }'
 ```
 
-**Assert:** answer produces a YAML + markdown dyad with `instance_type: concept`
-and `instance_type: rule` instances grounded in `irs:i1040sf-2025`.
-
-**Note:** the query names the EDCT reference files but does not load them
-automatically. To make the model follow the format, paste the content of
-`edct_curator_protocol.yaml` and selected digest entries at the start of the
-`query` string, or use a model with a context window large enough to hold them.
+**Assert:** answer combines Schedule F content with the EDCT format, producing
+a YAML + markdown dyad with `instance_type: concept` and `instance_type: rule`
+instances grounded in `irs:i1040sf-2025` and `faa-curator`.

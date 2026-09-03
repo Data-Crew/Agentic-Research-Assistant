@@ -98,6 +98,35 @@ uv run python tools/ingest_local.py \
 
 Expected tags: `irs-2025` and `irs:i1040sf-2025`.
 
+### Curator protocol references (Markdown / YAML)
+
+Local `.md` and `.yaml` files can also be ingested so the RAG can use them as
+format examples. Ingest both EDCT files under the `faa-curator` corpus tag:
+
+```bash
+uv run python tools/ingest_local.py \
+  --profile operational \
+  --pdf docs/ingestion/curator-protocols/faa/edct_curator_protocol.yaml \
+  --pdf docs/ingestion/curator-protocols/faa/edct_digest_jo_7110_65bb.md \
+  --domains faa-curator \
+  --dry-run
+```
+
+Ingest:
+
+```bash
+POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \
+OPENSEARCH__HOST=http://localhost:9200 \
+uv run python tools/ingest_local.py \
+  --profile operational \
+  --pdf docs/ingestion/curator-protocols/faa/edct_curator_protocol.yaml \
+  --pdf docs/ingestion/curator-protocols/faa/edct_digest_jo_7110_65bb.md \
+  --domains faa-curator
+```
+
+Expected tags: `faa-curator`, `faa:edct-curator-protocol`, and
+`faa:edct-digest-jo-7110-65bb`.
+
 ## Option 2: Docker (`ingest` service)
 
 A dedicated one-shot `ingest` service is in `compose.yml`. It uses the same
@@ -109,7 +138,7 @@ at runtime.
 docker compose --profile ingest up -d
 
 docker compose run --rm \
-  -v /home/federico/Downloads:/pdfs:ro \
+  -v $(pwd)/data/ingest_pdfs/scientific:/pdfs:ro \
   ingest \
   tools/ingest_local.py \
   --profile scientific \
@@ -123,7 +152,7 @@ Remove `--dry-run` to write:
 
 ```bash
 docker compose run --rm \
-  -v /home/federico/Downloads:/pdfs:ro \
+  -v $(pwd)/data/ingest_pdfs/scientific:/pdfs:ro \
   ingest \
   tools/ingest_local.py \
   --profile scientific \
@@ -274,14 +303,14 @@ curl -s -X POST 'http://localhost:9200/arxiv-papers-chunks/_count' \
 ## Curator protocol reference files
 
 Dyad-format human-in-the-loop curation protocols (YAML + markdown) are kept as
-versioned reference artifacts. They are not indexed by the RAG pipeline; they are
-examples/templates for agents or operators generating new protocols.
+versioned reference artifacts. They are also ingested under the `faa-curator`
+domain so the RAG can use them as format examples.
 
 ```text
 docs/ingestion/curator-protocols/
 ├── faa/
-│   ├── edct_curator_protocol.yaml
-│   └── edct_digest_jo_7110_65bb.md
+│   ├── edct_curator_protocol.yaml  → faa:edct-curator-protocol
+│   └── edct_digest_jo_7110_65bb.md → faa:edct-digest-jo-7110-65bb
 └── irs/
     └── schedule-f/     ← add generated protocols here
 ```
