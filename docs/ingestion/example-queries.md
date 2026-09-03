@@ -739,3 +739,75 @@ curl -X 'POST' \
 
 **Assert:** only `irs:p596-2025` in sources; answer covers disallowance if
 present in the indexed Pub 596 content.
+
+---
+
+## Operational — Schedule F (`irs:i1040sf-2025`)
+
+Requires `i1040sf.pdf` to be ingested as `irs:i1040sf-2025`.
+
+### 22. Main concepts in Schedule F
+
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "What are the main concepts and rules in Schedule F (Form 1040, Profit or Loss From Farming)? List them with a short description.",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs:i1040sf-2025"]
+}
+```
+
+**curl:**
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "What are the main concepts and rules in Schedule F (Form 1040, Profit or Loss From Farming)? List them with a short description.",
+  "top_k": 5,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs:i1040sf-2025"]
+}'
+```
+
+**Assert:** answer enumerates relevant Schedule F concepts (income, expenses,
+accounting methods, etc.) and rules from `irs:i1040sf-2025`.
+
+### 23. Write an EDCT-style curator protocol for Schedule F
+
+**FastAPI (Swagger) body:**
+
+```json
+{
+  "query": "Using the EDCT curator protocol format (YAML + markdown dyad), write a curation protocol for the main concepts and rules in Schedule F (Form 1040). Include diverse instance_type values ('concept' and 'rule').",
+  "top_k": 8,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs:i1040sf-2025"]
+}
+```
+
+**curl:**
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/v1/ask-agentic' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "query": "Using the EDCT curator protocol format (YAML + markdown dyad), write a curation protocol for the main concepts and rules in Schedule F (Form 1040). Include diverse instance_type values ('concept' and 'rule').",
+  "top_k": 8,
+  "use_hybrid": true,
+  "model": "llama3.2:1b",
+  "domains": ["irs:i1040sf-2025"]
+}'
+```
+
+**Assert:** answer produces a YAML + markdown dyad with `instance_type: concept`
+and `instance_type: rule` instances grounded in `irs:i1040sf-2025`.
