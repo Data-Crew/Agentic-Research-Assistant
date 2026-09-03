@@ -795,7 +795,7 @@ accounting methods, etc.) and rules from `irs:i1040sf-2025`.
 
 ```json
 {
-  "query": "Following the EDCT curator protocol example indexed in the corpus, write a dyad curation protocol (YAML + markdown) for a group of relevant Schedule F (Form 1040) concepts and rules. Include a diverse mix of instance_type values, with both 'concept' and 'rule' entries.",
+  "query": "Following the EDCT curator protocol example indexed in the corpus, write a complete dyad curation protocol (one YAML file + one markdown digest) for Schedule F (Form 1040) covering all of the following concept classes: GrossFarmIncome, FarmExpenses, CashAccounting, MaterialParticipation, AccrualMethod. For each concept class include at least one 'concept' instance and one 'rule' instance where applicable, with a brief note, an anchor text fragment from the retrieved document, and an instance_type. Include practical use cases showing when the concept applies. Ground every instance in the retrieved Schedule F and EDCT documents.",
   "top_k": 10,
   "use_hybrid": true,
   "model": "llama3.2:3b",
@@ -811,7 +811,7 @@ curl -X 'POST' \
   -H 'accept: application/json' \
   -H 'Content-Type: application/json' \
   -d '{
-  "query": "Following the EDCT curator protocol example indexed in the corpus, write a dyad curation protocol (YAML + markdown) for a group of relevant Schedule F (Form 1040) concepts and rules. Include a diverse mix of instance_type values, with both 'concept' and 'rule' entries.",
+  "query": "Following the EDCT curator protocol example indexed in the corpus, write a complete dyad curation protocol (one YAML file + one markdown digest) for Schedule F (Form 1040) covering all of the following concept classes: GrossFarmIncome, FarmExpenses, CashAccounting, MaterialParticipation, AccrualMethod. For each concept class include at least one 'concept' instance and one 'rule' instance where applicable, with a brief note, an anchor text fragment from the retrieved document, and an instance_type. Include practical use cases showing when the concept applies. Ground every instance in the retrieved Schedule F and EDCT documents.",
   "top_k": 10,
   "use_hybrid": true,
   "model": "llama3.2:3b",
@@ -820,5 +820,7 @@ curl -X 'POST' \
 ```
 
 **Assert:** answer combines Schedule F content with the EDCT format, producing
-a YAML + markdown dyad with `instance_type: concept` and `instance_type: rule`
-instances grounded in `irs:i1040sf-2025` and `faa-curator`.
+a YAML + markdown dyad that covers GrossFarmIncome, FarmExpenses,
+CashAccounting, MaterialParticipation, and AccrualMethod with both
+`instance_type: concept` and `instance_type: rule` instances grounded in
+`irs:i1040sf-2025` and `faa-curator`.
