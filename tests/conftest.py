@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from src.config import Settings
+from src.config import DGXSettings, Settings
 from src.services.agents.context import Context
 from src.services.llm.registry import LLMClientRegistry
 
@@ -64,8 +64,15 @@ def mock_llm_client():
 
 @pytest.fixture
 def mock_llm_registry(mock_llm_client):
-    """Real registry over a mocked Ollama client; DGX stays unconfigured."""
-    return LLMClientRegistry(ollama_client=mock_llm_client, settings=Settings())
+    """Real registry over a mocked Ollama client.
+
+    The DGX is switched off explicitly rather than relying on the ambient .env,
+    so these tests behave the same on a machine that has it configured.
+    """
+    return LLMClientRegistry(
+        ollama_client=mock_llm_client,
+        settings=Settings(dgx=DGXSettings(api_url="", api_key="", model="")),
+    )
 
 
 @pytest.fixture

@@ -218,6 +218,14 @@ class DGXSettings(BaseConfigSettings):
     def strip_trailing_slash(cls, v: str) -> str:
         return v.strip().rstrip("/")
 
+    @field_validator("num_ctx", mode="before")
+    @classmethod
+    def blank_num_ctx_is_unset(cls, v):
+        """Treat ``DGX__NUM_CTX=`` as unset rather than an unparsable int."""
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
+
 
 class Settings(BaseConfigSettings):
     app_version: str = "0.1.0"

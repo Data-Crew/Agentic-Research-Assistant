@@ -4,15 +4,21 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from src.config import Settings
+from src.config import DGXSettings, Settings
 from src.services.agents.factory import make_agentic_rag_service
 from src.services.agents.retrieval import search_papers_as_documents
 from src.services.llm.registry import LLMClientRegistry
 
 
 def _registry() -> LLMClientRegistry:
-    """Real registry over a mocked Ollama client; DGX stays unconfigured."""
-    return LLMClientRegistry(ollama_client=Mock(), settings=Settings())
+    """Real registry over a mocked Ollama client, with the DGX switched off.
+
+    Set explicitly so the result does not depend on the developer's .env.
+    """
+    return LLMClientRegistry(
+        ollama_client=Mock(),
+        settings=Settings(dgx=DGXSettings(api_url="", api_key="", model="")),
+    )
 
 
 class TestMakeAgenticRagServiceFactory:

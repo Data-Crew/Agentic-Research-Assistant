@@ -3,7 +3,21 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from asgi_lifespan import LifespanManager
 from httpx import ASGITransport, AsyncClient
+from src.config import DGXSettings, Settings
 from src.main import app
+from src.services.llm.registry import LLMClientRegistry
+
+
+def _dgx_off_registry(ollama_client, settings=None):
+    """Registry with the DGX switched off, whatever the developer's .env says.
+
+    Keeps API tests deterministic and offline: a request asking for the DGX is
+    refused by the selector instead of reaching a real endpoint.
+    """
+    return LLMClientRegistry(
+        ollama_client=ollama_client,
+        settings=Settings(dgx=DGXSettings(api_url="", api_key="", model="")),
+    )
 
 
 @pytest.fixture(scope="session")
@@ -37,6 +51,7 @@ async def client():
         patch("src.services.arxiv.factory.make_arxiv_client") as mock_arxiv,
         patch("src.services.pdf_parser.factory.make_pdf_parser_service") as mock_pdf,
         patch("src.main.make_ollama_client", return_value=mock_ollama_instance),
+        patch("src.main.make_llm_registry", side_effect=_dgx_off_registry),
         patch("src.main.make_cache_client", return_value=mock_cache),
         patch("src.main.make_telegram_service", return_value=None),
         patch("src.repositories.paper.PaperRepository.get_by_arxiv_id") as mock_get_by_id,

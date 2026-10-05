@@ -75,6 +75,15 @@ class TestChatPayload:
 
         assert "options" not in payload
 
+    def test_blank_num_ctx_env_value_is_treated_as_unset(self):
+        """`DGX__NUM_CTX=` in a .env must not fail settings validation."""
+        settings = Settings(dgx=DGXSettings(api_url="https://dgx.example.net/v1", num_ctx=""))
+
+        assert settings.dgx.num_ctx is None
+        assert "options" not in DGXClient(settings)._chat_payload(
+            model="m", prompt="p", stream=False, temperature=0.0
+        )
+
     def test_num_ctx_is_sent_as_an_options_block(self):
         """The Ollama-on-DGX stack reads the context window from options.num_ctx."""
         settings = Settings(
