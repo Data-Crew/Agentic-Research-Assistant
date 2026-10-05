@@ -5,7 +5,9 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
+from src.config import Settings
 from src.services.agents.context import Context
+from src.services.llm.registry import LLMClientRegistry
 
 
 @pytest.fixture
@@ -50,18 +52,27 @@ def mock_jina_embeddings_client():
 
 
 @pytest.fixture
-def mock_ollama_client():
-    """Ollama client mock."""
+def mock_llm_client():
+    """Generation backend client mock (the LLMClient surface)."""
     client = Mock()
     client.create_llm = Mock(return_value=Mock())
+    client.get_langchain_model = Mock(return_value=Mock())
+    client.get_structured_model = Mock(return_value=Mock())
     return client
 
 
+
 @pytest.fixture
-def test_context(mock_opensearch_client, mock_ollama_client, mock_jina_embeddings_client):
+def mock_llm_registry(mock_llm_client):
+    """Real registry over a mocked Ollama client; DGX stays unconfigured."""
+    return LLMClientRegistry(ollama_client=mock_llm_client, settings=Settings())
+
+
+@pytest.fixture
+def test_context(mock_opensearch_client, mock_llm_client, mock_jina_embeddings_client):
     """Runtime Context for agent node unit tests."""
     return Context(
-        ollama_client=mock_ollama_client,
+        llm_client=mock_llm_client,
         opensearch_client=mock_opensearch_client,
         embeddings_client=mock_jina_embeddings_client,
         langfuse_tracer=None,

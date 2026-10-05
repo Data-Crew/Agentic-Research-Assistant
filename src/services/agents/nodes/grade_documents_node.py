@@ -88,14 +88,12 @@ async def ainvoke_grade_documents_step(
             question=question,
         )
 
-        # Get LLM from runtime context
-        llm = runtime.context.ollama_client.get_langchain_model(
+        # Structured LLM from the backend resolved for this request
+        structured_llm = runtime.context.llm_client.get_structured_model(
             model=runtime.context.model_name,
+            schema=GradeDocuments,
             temperature=0.0,
         )
-
-        # Create structured output LLM for grading
-        structured_llm = llm.with_structured_output(GradeDocuments)
 
         # Invoke LLM grading
         logger.info("Invoking LLM for document grading")

@@ -12,6 +12,7 @@ from src.services.arxiv.factory import make_arxiv_client
 from src.services.cache.factory import make_cache_client
 from src.services.embeddings.factory import make_embeddings_service
 from src.services.langfuse.factory import make_langfuse_tracer
+from src.services.llm.factory import make_llm_registry
 from src.services.ollama.factory import make_ollama_client
 from src.services.opensearch.factory import make_opensearch_client
 from src.services.pdf_parser.factory import make_pdf_parser_service
@@ -68,9 +69,17 @@ async def lifespan(app: FastAPI):
     app.state.pdf_parser = make_pdf_parser_service()
     app.state.embeddings_service = make_embeddings_service()
     app.state.ollama_client = make_ollama_client()
+    app.state.llm_registry = make_llm_registry(app.state.ollama_client, settings)
     app.state.langfuse_tracer = make_langfuse_tracer()
     app.state.cache_client = make_cache_client(settings)
     logger.info("Services initialized: arXiv API client, PDF parser, OpenSearch, Embeddings, Ollama, Langfuse, Cache")
+
+    # Generation backends: Ollama is always available; the DGX is opt-in.
+    logger.info(f"LLM default backend: {settings.llm_backend}")
+    if settings.dgx.configured:
+        logger.info(f"LLM backend 'dgx' available at {settings.dgx.api_url} (model={settings.dgx.model or 'unset'})")
+    else:
+        logger.info("LLM backend 'dgx' not configured - set DGX__API_URL to enable it")
 
     # Initialize Telegram bot (Week 7)
     telegram_service = make_telegram_service(

@@ -174,6 +174,48 @@ class TelegramSettings(BaseConfigSettings):
     enabled: bool = False
 
 
+class DGXSettings(BaseConfigSettings):
+    """Connection to the DGX inference node (OpenAI-compatible API).
+
+    The DGX exposes an OpenAI-compatible surface at an ``/v1`` base URL and
+    authenticates with a bearer token, so both the vLLM stack and the legacy
+    Ollama-on-DGX stack are reached the same way -- only ``model`` changes.
+
+    Leaving ``api_url`` empty disables the backend: the app then behaves exactly
+    as before and serves every request from the local Ollama host.
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=[".env", str(ENV_FILE_PATH)],
+        env_prefix="DGX__",
+        extra="ignore",
+        frozen=True,
+        case_sensitive=False,
+    )
+
+    # OpenAI-compatible base URL, e.g. https://coder.skymantics.net/v1
+    api_url: str = ""
+    # Bearer token for the endpoint (leave empty if the endpoint is open)
+    api_key: str = ""
+    # Model id served by the DGX, e.g. Qwen/Qwen3-Coder-Next-FP8
+    model: str = ""
+    timeout: int = 300
+    max_tokens: int = 2048
+    # How ChatOpenAI should coerce structured output. vLLM implements
+    # json_schema via guided decoding, which needs no tool-call server flags.
+    structured_output_method: Literal["json_schema", "json_mode", "function_calling"] = "json_schema"
+
+    @property
+    def configured(self) -> bool:
+        """True when enough is set to route requests to the DGX."""
+        return bool(self.api_url.strip())
+
+    @field_validator("api_url")
+    @classmethod
+    def strip_trailing_slash(cls, v: str) -> str:
+        return v.strip().rstrip("/")
+
+
 class Settings(BaseConfigSettings):
     app_version: str = "0.1.0"
     debug: bool = True
@@ -189,6 +231,10 @@ class Settings(BaseConfigSettings):
     ollama_model: str = "llama3.2:1b"
     ollama_timeout: int = 300
 
+    # Backend used when a request does not ask for one. Keep "ollama" so the
+    # default deployment is unchanged; set LLM_BACKEND=dgx to flip it.
+    llm_backend: Literal["ollama", "dgx"] = "ollama"
+
     # Jina AI embeddings configuration
     jina_api_key: str = ""
 
@@ -199,6 +245,7 @@ class Settings(BaseConfigSettings):
     langfuse: LangfuseSettings = Field(default_factory=LangfuseSettings)
     redis: RedisSettings = Field(default_factory=RedisSettings)
     telegram: TelegramSettings = Field(default_factory=TelegramSettings)
+    dgx: DGXSettings = Field(default_factory=DGXSettings)
 
     @field_validator("postgres_database_url")
     @classmethod

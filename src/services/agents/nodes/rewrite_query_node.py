@@ -69,12 +69,12 @@ async def ainvoke_rewrite_query_step(
 
     # Use LLM to rewrite the query intelligently
     try:
-        # Create structured LLM for query rewriting
-        llm = runtime.context.ollama_client.get_langchain_model(
+        # Structured LLM from the backend resolved for this request
+        structured_llm = runtime.context.llm_client.get_structured_model(
             model=runtime.context.model_name,
+            schema=QueryRewriteOutput,
             temperature=0.3,  # Lower temperature for more focused rewriting
         )
-        structured_llm = llm.with_structured_output(QueryRewriteOutput)
 
         # Format prompt with original question
         prompt = REWRITE_PROMPT.format(question=original_question)

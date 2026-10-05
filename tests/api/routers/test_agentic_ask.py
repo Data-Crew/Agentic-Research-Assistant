@@ -43,6 +43,28 @@ def client(mock_agentic_rag_service):
     app.dependency_overrides.clear()
 
 
+@pytest.fixture
+def real_service_client():
+    """Client backed by a real service over a real registry (no DGX configured)."""
+    from src.config import DGXSettings, Settings
+    from src.services.llm.registry import LLMClientRegistry
+
+    registry = LLMClientRegistry(
+        ollama_client=Mock(),
+        settings=Settings(dgx=DGXSettings(api_url="", api_key="", model="")),
+    )
+    service = AgenticRAGService(
+        opensearch_client=Mock(),
+        llm_registry=registry,
+        embeddings_client=Mock(),
+        langfuse_tracer=None,
+    )
+
+    app.dependency_overrides[dependencies.get_agentic_rag_service] = lambda: service
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
 class TestAgenticAskEndpoint:
     """Tests for POST /api/v1/ask-agentic endpoint."""
 
@@ -297,3 +319,35 @@ class TestAgenticAskEndpoint:
 
         assert response.status_code == 200
         assert response.json()["trace_id"] == "lf-trace-from-service"
+
+
+class TestAgenticBackendSelection:
+    """The graph must honour the request's backend, not a fixed Ollama."""
+
+    def test_llm_backend_field_is_forwarded_to_the_service(self, client, mock_agentic_rag_service):
+        response = client.post(
+            "/api/v1/ask-agentic",
+            json={"query": "What are transformers?", "llm_backend": "ollama"},
+        )
+
+        assert response.status_code == 200
+        assert mock_agentic_rag_service.ask.await_args.kwargs["llm_backend"] == "ollama"
+
+    def test_model_prefix_is_forwarded_untouched(self, client, mock_agentic_rag_service):
+        """Resolution belongs to the service, so the router passes the raw field."""
+        client.post(
+            "/api/v1/ask-agentic",
+            json={"query": "What are transformers?", "model": "dgx/Qwen/Qwen3-Coder-Next-FP8"},
+        )
+
+        assert mock_agentic_rag_service.ask.await_args.kwargs["model"] == "dgx/Qwen/Qwen3-Coder-Next-FP8"
+
+    def test_unconfigured_dgx_is_refused_with_a_clear_message(self, real_service_client):
+        response = real_service_client.post(
+            "/api/v1/ask-agentic", json={"query": "What are transformers?", "llm_backend": "dgx"}
+        )
+
+        assert response.status_code == 422
+        detail = response.json()["detail"]
+        assert "DGX__API_URL" in detail
+        assert "not configured" in detail

@@ -7,7 +7,8 @@ Swagger walkthrough). Specialized docs are grouped by topic:
 docs/
 ├── paper-curator-guide.md          ← entry point (stays at root)
 ├── development/
-│   └── uv-and-docker-compose.md    ← UV vs Docker Compose (host vs container)
+│   ├── uv-and-docker-compose.md    ← UV vs Docker Compose (host vs container)
+│   └── dgx-backend.md              ← generate on the DGX, or back on Ollama
 ├── hybrid-search/
 │   ├── concepts.md
 │   ├── example-queries.md
@@ -35,6 +36,7 @@ docs/
 || Topic | Concepts | Examples / ops |
 |---|---|---|---|
 || **Development (UV + Compose)** | [`development/uv-and-docker-compose.md`](./development/uv-and-docker-compose.md) | — |
+|| **Generation backends (Ollama / DGX)** | [`development/dgx-backend.md`](./development/dgx-backend.md) | — |
 || Hybrid search | [`hybrid-search/concepts.md`](./hybrid-search/concepts.md) | [`example-queries.md`](./hybrid-search/example-queries.md), [`opensearch-queries.md`](./hybrid-search/opensearch-queries.md) |
 || Linear RAG | [`linear-rag/concepts.md`](./linear-rag/concepts.md) | [`example-queries.md`](./linear-rag/example-queries.md) |
 || Agentic RAG | [`agentic-rag/concepts.md`](./agentic-rag/concepts.md) | [`example-queries.md`](./agentic-rag/example-queries.md), [`feedback-example-queries.md`](./agentic-rag/feedback-example-queries.md) |

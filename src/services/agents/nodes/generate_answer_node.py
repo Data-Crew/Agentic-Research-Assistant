@@ -80,8 +80,8 @@ async def ainvoke_generate_answer_step(
             domains=runtime.context.domains,
         )
 
-        # Get LLM from runtime context
-        llm = runtime.context.ollama_client.get_langchain_model(
+        # LLM from the backend resolved for this request
+        llm = runtime.context.llm_client.get_langchain_model(
             model=runtime.context.model_name,
             temperature=runtime.context.temperature,
         )

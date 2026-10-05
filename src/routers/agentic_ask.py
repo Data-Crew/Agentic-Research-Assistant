@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException
 from src.dependencies import AgenticRAGDep, LangfuseDep
+from src.exceptions import LLMBackendError, LLMException
 from src.schemas.api.ask import AgenticAskResponse, AskRequest, FeedbackRequest, FeedbackResponse
 
 router = APIRouter(prefix="/api/v1", tags=["agentic-rag"])
@@ -14,7 +15,10 @@ async def ask_agentic(
     Agentic RAG endpoint with intelligent retrieval and query refinement.
 
     Honors the same AskRequest contract as /ask:
-    query, top_k, use_hybrid, model, categories, domains.
+    query, top_k, use_hybrid, model, llm_backend, categories, domains.
+
+    Every graph node (guardrail, grade, rewrite, generate) runs on the backend
+    resolved for this request, not on a fixed local Ollama.
 
     Features:
     - Decides if retrieval is needed
@@ -47,6 +51,7 @@ async def ask_agentic(
             use_hybrid=request.use_hybrid,
             categories=request.categories,
             domains=request.domains,
+            llm_backend=request.llm_backend,
         )
 
         return AgenticAskResponse(
@@ -55,14 +60,22 @@ async def ask_agentic(
             sources=result.get("sources", []),
             chunks_used=result.get("chunks_used", 0),
             search_mode=result.get("search_mode") or ("hybrid" if request.use_hybrid else "bm25"),
+            llm_backend=result.get("llm_backend"),
+            model=result.get("model"),
             reasoning_steps=result.get("reasoning_steps", []),
             retrieval_attempts=result.get("retrieval_attempts", 0),
             rewritten_query=result.get("rewritten_query"),
             trace_id=result.get("trace_id"),
         )
 
+    except LLMBackendError as e:
+        # Unknown / unconfigured / conflicting backend: the caller can fix this.
+        raise HTTPException(status_code=422, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    except LLMException as e:
+        # Backend reachable but failing (or unreachable): name the backend.
+        raise HTTPException(status_code=502, detail=f"LLM backend error: {str(e)}")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error processing question: {str(e)}")
 

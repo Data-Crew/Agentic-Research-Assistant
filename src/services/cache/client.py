@@ -24,6 +24,7 @@ class CacheClient:
         key_data = {
             "query": request.query,
             "model": request.model,
+            "llm_backend": request.llm_backend,
             "top_k": request.top_k,
             "use_hybrid": request.use_hybrid,
             "categories": sorted(request.categories) if request.categories else [],

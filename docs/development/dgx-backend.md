@@ -1,0 +1,195 @@
+# DGX backend — pointing generation at the DGX, and going back to Ollama
+
+How to serve `/ask`, `/stream` and `/ask-agentic` from the **DGX node** instead of the
+local **Ollama** container, and how to switch back. Embeddings (Jina), OpenSearch and
+Langfuse are untouched by this: only text generation moves.
+
+**Related docs:**
+
+- [`uv-and-docker-compose.md`](./uv-and-docker-compose.md) — host vs container URLs
+- [`../linear-rag/concepts.md`](../linear-rag/concepts.md) — `POST /ask` and `/stream`
+- [`../agentic-rag/concepts.md`](../agentic-rag/concepts.md) — `POST /ask-agentic`
+
+---
+
+## 1. One-sentence summary
+
+**Ollama stays the default.** Set the `DGX__*` variables and a request can opt into the
+DGX with `llm_backend: "dgx"` (or a `dgx/` model prefix); leave them unset and nothing
+about the current behaviour changes.
+
+The DGX speaks the **OpenAI-compatible API** (`/v1/chat/completions` with a bearer
+token), which is how `onoma_pooler` reaches it. That covers both serving stacks — vLLM
+and the legacy Ollama-on-DGX — so only the model id differs between them.
+
+---
+
+## 2. Enabling the DGX
+
+Add to `.env` (placeholders live in `.env.example`; Compose passes `.env` to every
+service, so no `compose.yml` change is needed):
+
+```bash
+DGX__API_URL=https://coder.skymantics.net/v1   # OpenAI-compatible base URL, ends in /v1
+DGX__API_KEY=<bearer token>                    # required for generation
+DGX__MODEL=Qwen/Qwen3-Coder-Next-FP8           # model id the DGX serves
+DGX__TIMEOUT=300
+DGX__MAX_TOKENS=2048
+```
+
+Check what the endpoint serves — `/v1/models` answers without a token:
+
+```bash
+curl -s https://coder.skymantics.net/v1/models | jq '.data[].id'
+```
+
+Confirm the API picked it up (the `dgx` service only appears once configured):
+
+```bash
+curl -s localhost:8000/api/v1/health | jq '.services'
+```
+
+### The legacy Ollama-on-DGX stack
+
+Same shape, different URL and model id — still the OpenAI-compatible surface:
+
+```bash
+DGX__API_URL=https://ollama2.skymantics.net/v1
+DGX__MODEL=qwen3-coder-next:latest
+```
+
+---
+
+## 3. Choosing a backend per request
+
+`model` still works exactly as before. Two ways to reach the DGX:
+
+| Request body | Backend | Model |
+| --- | --- | --- |
+| `{}` (neither field) | `LLM_BACKEND`, default `ollama` | `OLLAMA_MODEL` |
+| `{"model": "llama3.2:1b"}` | `ollama` | `llama3.2:1b` |
+| `{"llm_backend": "dgx"}` | `dgx` | `DGX__MODEL` |
+| `{"llm_backend": "dgx", "model": "Qwen/Qwen3-Coder-Next-FP8"}` | `dgx` | that model |
+| `{"model": "dgx/Qwen/Qwen3-Coder-Next-FP8"}` | `dgx` | `Qwen/Qwen3-Coder-Next-FP8` |
+| `{"model": "ollama/llama3.2:1b"}` | `ollama` | `llama3.2:1b` |
+
+**Which string picks which backend.** A plain model id goes to whichever backend
+`llm_backend` (or `LLM_BACKEND`) selected — `llama3.2:1b` is an Ollama id,
+`Qwen/Qwen3-Coder-Next-FP8` is a DGX one, and neither name implies a backend on its own.
+A `dgx/…`, `dgx:…`, `ollama/…` or `ollama:…` **prefix** picks the backend inline and
+wins over `llm_backend`. Only a leading `ollama` or `dgx` followed by `/` or `:` counts
+as a prefix, so ordinary ids keep working: `llama3.2:1b` keeps its tag and
+`Qwen/Qwen3-Coder-Next-FP8` keeps its slashes.
+
+Every response reports what actually served it:
+
+```bash
+curl -s localhost:8000/api/v1/ask \
+  -H 'Content-Type: application/json' \
+  -d '{"query": "What is a transformer?", "llm_backend": "dgx"}' \
+  | jq '{llm_backend, model, answer}'
+```
+
+```bash
+# Agentic RAG — guardrail, grade, rewrite and generate all run on this backend
+curl -s localhost:8000/api/v1/ask-agentic \
+  -H 'Content-Type: application/json' \
+  -d '{"query": "What is a transformer?", "model": "dgx/Qwen/Qwen3-Coder-Next-FP8"}' \
+  | jq '{llm_backend, model, reasoning_steps}'
+```
+
+```bash
+# Streaming — the first SSE event carries the backend
+curl -N -s localhost:8000/api/v1/stream \
+  -H 'Content-Type: application/json' \
+  -d '{"query": "What is a transformer?", "llm_backend": "dgx"}'
+```
+
+---
+
+## 4. Going back to Ollama
+
+Any one of these, in increasing order of permanence:
+
+1. **Per request** — omit `llm_backend`, or send `"llm_backend": "ollama"`, or prefix the
+   model with `ollama/`.
+2. **Per deployment** — set `LLM_BACKEND=ollama` in `.env` (this is the default).
+3. **Disable the DGX entirely** — blank out `DGX__API_URL`. The backend then disappears:
+   `/health` stops reporting `dgx`, and any request asking for it is refused with a
+   message naming the variable to set.
+
+Restart the API after changing `.env` (`docker compose restart api`, or re-run
+`uv run uvicorn src.main:app`).
+
+---
+
+## 5. Making the agentic graph use the DGX
+
+Nothing extra to do — this is wired, not configured. `/ask-agentic` resolves the backend
+once per request and hands that client to every node through the LangGraph runtime
+context, so `guardrail`, `grade_documents`, `rewrite_query` and `generate_answer` all run
+where the request asked. Nodes never reach for a local Ollama.
+
+The guardrail and grading nodes need **structured output**. On the DGX this is coerced
+with `response_format: json_schema`, which vLLM implements through guided decoding and
+which needs none of the tool-calling server flags that function calling would. If your
+endpoint prefers another route:
+
+```bash
+DGX__STRUCTURED_OUTPUT_METHOD=json_mode         # or function_calling
+```
+
+---
+
+## 6. When the DGX does not answer
+
+Errors name the backend and the model, so you can tell a misconfiguration from an
+outage:
+
+| Symptom | Meaning | Fix |
+| --- | --- | --- |
+| `422` — "The DGX backend was requested but is not configured" | `DGX__API_URL` is empty | set it, restart the API |
+| `422` — "The DGX backend has no default model" | `DGX__MODEL` is empty and the request sent no model | set `DGX__MODEL`, or pass `model` |
+| `422` — "Conflicting backends" | the `model` prefix and `llm_backend` disagree | drop one of the two |
+| `502` — "Cannot connect to DGX endpoint …" | host unreachable (DNS, VPN, firewall) | check the URL and your network path |
+| `502` — "… status 401: Unauthorized" | token missing or wrong | fix `DGX__API_KEY` |
+| `502` — "… timed out" | request exceeded `DGX__TIMEOUT` | raise it, or lower `DGX__MAX_TOKENS` |
+
+`/stream` has already sent its response headers by the time generation starts, so a
+failure there arrives as an SSE `{"error": "..."}` event with the same message rather
+than an HTTP error code.
+
+`/health` reports the DGX whenever it is configured, and probing it needs no token:
+
+```bash
+curl -s localhost:8000/api/v1/health | jq '.services.dgx'
+```
+
+---
+
+## 7. What this does *not* change
+
+- **Embeddings stay on Jina** (`JINA_API_KEY`). The DGX is never used for embeddings.
+- **OpenSearch stays where it is** (`OPENSEARCH__HOST`). Retrieval is untouched.
+- **Langfuse is unchanged** — traces gain the backend in their metadata and the
+  generation span is labelled `backend/model`, so you can compare the two side by side.
+- **The cache stays correct** — `llm_backend` is part of the cache key, so an Ollama
+  answer is never served to a DGX request.
+
+---
+
+## 8. Where the code lives
+
+```text
+src/services/llm/
+├── backends.py     ← pure selector: (model, llm_backend) → (backend, model id)
+├── base.py         ← the surface every backend implements
+├── dgx_client.py   ← DGX client over the OpenAI-compatible API
+├── registry.py     ← per-request resolution; builds the DGX client lazily
+└── factory.py      ← constructors used by src/main.py
+
+tests/unit/services/llm/   ← selector, registry and client tests (no network)
+```
+
+The local Ollama client stays at `src/services/ollama/client.py` and implements the same
+surface, so routers and nodes never branch on which backend they got.

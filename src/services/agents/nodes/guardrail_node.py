@@ -80,14 +80,12 @@ async def ainvoke_guardrail_step(
         # Create guardrail prompt from template
         guardrail_prompt = build_guardrail_prompt(question=query, domains=runtime.context.domains)
 
-        # Get LLM from runtime context
-        llm = runtime.context.ollama_client.get_langchain_model(
+        # Structured LLM from the backend resolved for this request
+        structured_llm = runtime.context.llm_client.get_structured_model(
             model=runtime.context.model_name,
+            schema=GuardrailScoring,
             temperature=0.0,
         )
-
-        # Create structured output LLM for guardrail scoring
-        structured_llm = llm.with_structured_output(GuardrailScoring)
 
         # Invoke LLM for guardrail evaluation
         logger.info("Invoking LLM for guardrail validation")

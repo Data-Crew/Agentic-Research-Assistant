@@ -14,7 +14,8 @@ from src.services.agents.nodes import (
     continue_after_guardrail,
 )
 from src.services.agents.nodes.utils import get_latest_query, get_latest_context
-from src.services.agents.models import GuardrailScoring, GradeDocuments
+from src.services.agents.models import GradeDocuments, GuardrailScoring
+from src.services.agents.nodes.rewrite_query_node import QueryRewriteOutput
 from src.services.agents.state import AgentState
 
 
@@ -102,7 +103,7 @@ class TestGradeDocumentsNode:
             binary_score="yes",
             reasoning="Document discusses transformers which is relevant"
         ))
-        test_context.ollama_client.create_llm = Mock(return_value=mock_llm)
+        test_context.llm_client.get_structured_model = Mock(return_value=mock_llm)
 
         state: AgentState = {
             "messages": [sample_human_message, sample_tool_message],
@@ -123,7 +124,7 @@ class TestGradeDocumentsNode:
             binary_score="no",
             reasoning="Document is not relevant to the query"
         ))
-        test_context.ollama_client.create_llm = Mock(return_value=mock_llm)
+        test_context.llm_client.get_structured_model = Mock(return_value=mock_llm)
 
         state: AgentState = {
             "messages": [sample_human_message, sample_tool_message],
@@ -144,10 +145,11 @@ class TestRewriteQueryNode:
     async def test_rewrite_query_success(self, test_context, sample_human_message):
         """Test query rewriting with LLM."""
         mock_llm = Mock()
-        mock_llm.ainvoke = AsyncMock(return_value=Mock(
-            content="What are the key concepts in transformer neural network architectures?"
+        mock_llm.ainvoke = AsyncMock(return_value=QueryRewriteOutput(
+            rewritten_query="What are the key concepts in transformer neural network architectures?",
+            reasoning="Expanded the question with domain terms",
         ))
-        test_context.ollama_client.create_llm = Mock(return_value=mock_llm)
+        test_context.llm_client.get_structured_model = Mock(return_value=mock_llm)
 
         state: AgentState = {
             "messages": [sample_human_message],
@@ -174,7 +176,7 @@ class TestGenerateAnswerNode:
         mock_llm.ainvoke = AsyncMock(return_value=Mock(
             content="Based on the papers, transformers are neural network architectures."
         ))
-        test_context.ollama_client.create_llm = Mock(return_value=mock_llm)
+        test_context.llm_client.get_langchain_model = Mock(return_value=mock_llm)
 
         state: AgentState = {
             "messages": [sample_human_message, sample_tool_message],
@@ -200,7 +202,7 @@ class TestOutOfScopeNode:
         mock_llm.ainvoke = AsyncMock(return_value=Mock(
             content="I'm designed to help with AI research papers."
         ))
-        test_context.ollama_client.create_llm = Mock(return_value=mock_llm)
+        test_context.llm_client.get_langchain_model = Mock(return_value=mock_llm)
 
         state: AgentState = {
             "messages": [sample_human_message],
