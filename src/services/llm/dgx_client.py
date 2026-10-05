@@ -37,6 +37,7 @@ class DGXClient:
         self.api_key = dgx.api_key.strip()
         self.default_model = dgx.model.strip()
         self.max_tokens = dgx.max_tokens
+        self.num_ctx = dgx.num_ctx
         self.structured_output_method = dgx.structured_output_method
         self.timeout = httpx.Timeout(float(dgx.timeout))
         self.prompt_builder = RAGPromptBuilder()
@@ -141,6 +142,9 @@ class DGXClient:
         }
         if response_format:
             payload["response_format"] = response_format
+        if self.num_ctx:
+            # Ollama-on-DGX reads the context window from here; vLLM ignores it.
+            payload["options"] = {"num_ctx": self.num_ctx}
         payload.update(kwargs)
         return payload
 

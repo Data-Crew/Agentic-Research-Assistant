@@ -70,6 +70,22 @@ class TestChatPayload:
         assert "response_format" not in plain
         assert structured["response_format"] == {"type": "json_schema"}
 
+    def test_num_ctx_is_omitted_when_unset(self, client):
+        payload = client._chat_payload(model="m", prompt="p", stream=False, temperature=0.0)
+
+        assert "options" not in payload
+
+    def test_num_ctx_is_sent_as_an_options_block(self):
+        """The Ollama-on-DGX stack reads the context window from options.num_ctx."""
+        settings = Settings(
+            dgx=DGXSettings(api_url="https://dgx.example.net/v1", model="m", num_ctx=8192)
+        )
+        payload = DGXClient(settings)._chat_payload(
+            model="m", prompt="p", stream=False, temperature=0.0
+        )
+
+        assert payload["options"] == {"num_ctx": 8192}
+
     def test_extra_kwargs_pass_through(self, client):
         payload = client._chat_payload(
             model="m", prompt="p", stream=False, temperature=0.0, top_p=0.9

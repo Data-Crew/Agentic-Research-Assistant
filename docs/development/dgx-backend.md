@@ -19,8 +19,8 @@ DGX with `llm_backend: "dgx"` (or a `dgx/` model prefix); leave them unset and n
 about the current behaviour changes.
 
 The DGX speaks the **OpenAI-compatible API** (`/v1/chat/completions` with a bearer
-token), which is how `onoma_pooler` reaches it. That covers both serving stacks — vLLM
-and the legacy Ollama-on-DGX — so only the model id differs between them.
+token), which is how Onoma's `OpenAIAPIClient` reaches it. That covers both serving
+stacks — vLLM and the legacy Ollama-on-DGX — so only the model id differs between them.
 
 ---
 
@@ -35,6 +35,25 @@ DGX__API_KEY=<bearer token>                    # required for generation
 DGX__MODEL=Qwen/Qwen3-Coder-Next-FP8           # model id the DGX serves
 DGX__TIMEOUT=300
 DGX__MAX_TOKENS=2048
+```
+
+**Note the double underscore.** `DGX__*` is a nested settings section, like
+`OPENSEARCH__HOST` and `LANGFUSE__SECRET_KEY`. `onoma_pooler` spells the same two values
+with a single underscore (`DGX_API_URL`, `DGX_API_KEY`), so a line copied straight from
+that `.env` is silently ignored here.
+
+The key is the raw token: no quotes, and no `Bearer ` prefix — the client adds that
+itself. It is the same bearer token that `onoma_pooler` puts under `llm.api_key` in
+`configs/llm_stacks/onoma_llm_dgx_fp8.yaml`. Keep it in `.env` (gitignored); the
+placeholder in `.env.example` stays empty.
+
+Verify the key is accepted — generation needs it even though `/v1/models` does not:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://coder.skymantics.net/v1/chat/completions \
+  -H "Authorization: Bearer $DGX__API_KEY" -H 'Content-Type: application/json' \
+  -d '{"model": "Qwen/Qwen3-Coder-Next-FP8", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1}'
+# 200 = key good, 401 = key missing or wrong
 ```
 
 Check what the endpoint serves — `/v1/models` answers without a token:
@@ -56,6 +75,7 @@ Same shape, different URL and model id — still the OpenAI-compatible surface:
 ```bash
 DGX__API_URL=https://ollama2.skymantics.net/v1
 DGX__MODEL=qwen3-coder-next:latest
+DGX__NUM_CTX=8192          # optional; sent as options.num_ctx, which vLLM ignores
 ```
 
 ---

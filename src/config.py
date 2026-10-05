@@ -201,6 +201,9 @@ class DGXSettings(BaseConfigSettings):
     model: str = ""
     timeout: int = 300
     max_tokens: int = 2048
+    # Context window, sent as options.num_ctx. Ollama-on-DGX honours it; vLLM
+    # ignores it. Leave unset to use whatever the endpoint defaults to.
+    num_ctx: Optional[int] = None
     # How ChatOpenAI should coerce structured output. vLLM implements
     # json_schema via guided decoding, which needs no tool-call server flags.
     structured_output_method: Literal["json_schema", "json_mode", "function_calling"] = "json_schema"
