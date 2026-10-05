@@ -195,6 +195,7 @@ class LangfuseTracer:
         if session_id:
             meta.setdefault("session_id", session_id)
 
+        yielded = False
         try:
             with self.client.start_as_current_span(
                 name="rag_request",
@@ -210,8 +211,14 @@ class LangfuseTracer:
                     )
                 except Exception as e:
                     logger.debug(f"Could not update current trace metadata: {e}")
+                yielded = True
                 yield span
         except Exception as e:
+            if yielded:
+                # The caller's body raised. Tracing must never swallow it, and
+                # yielding twice would mask it as "generator didn't stop after
+                # throw()" instead of the real error.
+                raise
             logger.error(f"Error creating rag_request span: {e}")
             yield None
 
@@ -280,6 +287,7 @@ class LangfuseTracer:
             yield None
             return
 
+        yielded = False
         try:
             with self.client.start_as_current_generation(
                 name=name,
@@ -287,8 +295,12 @@ class LangfuseTracer:
                 input=input_data,
                 metadata=metadata or {},
             ) as generation:
+                yielded = True
                 yield generation
         except Exception as e:
+            if yielded:
+                # Never swallow an error raised by the caller's body.
+                raise
             logger.error(f"Error creating generation span: {e}")
             yield None
 
@@ -326,14 +338,19 @@ class LangfuseTracer:
             yield None
             return
 
+        yielded = False
         try:
             with self.client.start_as_current_span(
                 name=name,
                 input=input_data,
                 metadata=metadata or {},
             ) as span:
+                yielded = True
                 yield span
         except Exception as e:
+            if yielded:
+                # Never swallow an error raised by the caller's body.
+                raise
             logger.error(f"Error creating span: {e}")
             yield None
 

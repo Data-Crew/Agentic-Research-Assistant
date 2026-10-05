@@ -41,7 +41,9 @@ class AskRequest(BaseModel):
                 "query": "What are transformers in machine learning?",
                 "top_k": 3,
                 "use_hybrid": True,
-                "model": "llama3.2:1b",
+                # null = use the backend's configured default model, so you can
+                # switch llm_backend alone without also editing the model id.
+                "model": None,
                 "llm_backend": "ollama",
                 "categories": ["cs.AI", "cs.LG"],
                 "domains": ["cs-ai"],
