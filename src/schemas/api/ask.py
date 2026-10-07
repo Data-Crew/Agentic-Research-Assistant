@@ -1,6 +1,7 @@
 from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
+from src.schemas.api.citation import Citation
 
 
 class AskRequest(BaseModel):
@@ -57,6 +58,13 @@ class AskResponse(BaseModel):
     query: str = Field(..., description="Original user question")
     answer: str = Field(..., description="Generated answer from LLM")
     sources: List[str] = Field(..., description="PDF URLs of source papers")
+    citations: List[Citation] = Field(
+        default_factory=list,
+        description=(
+            "One entry per chunk used, with document, section, page range, snippet and score. "
+            "Chunks indexed before page provenance existed are omitted until their document is re-ingested."
+        ),
+    )
     chunks_used: int = Field(..., description="Number of chunks used for generation")
     search_mode: str = Field(..., description="Search mode used: bm25 or hybrid")
     llm_backend: Optional[str] = Field(None, description="Backend that generated the answer: ollama or dgx")

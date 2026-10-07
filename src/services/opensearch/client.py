@@ -65,6 +65,7 @@ class OpenSearchClient:
         results["hybrid_index"] = self._create_hybrid_index(force)
         results["domains_mapping"] = self._ensure_domains_mapping()
         results["pdf_url_mapping"] = self._ensure_pdf_url_mapping()
+        results["page_mapping"] = self._ensure_page_mapping()
         results["rrf_pipeline"] = self._create_rrf_pipeline(force)
         return results
 
@@ -132,6 +133,34 @@ class OpenSearchClient:
             return True
         except Exception as e:
             logger.error(f"Error ensuring pdf_url mapping: {e}")
+            raise
+
+    def _ensure_page_mapping(self) -> bool:
+        """Add page_start / page_end integer fields to an existing index (idempotent).
+
+        The chunk mapping is strict, so these must exist before the indexer can
+        write a page range. Chunks indexed earlier keep no page: the document
+        has to be re-ingested for that.
+
+        :returns: True if the mapping was added, False if already present
+        """
+        try:
+            if not self.client.indices.exists(index=self.index_name):
+                return False
+            mapping = self.client.indices.get_mapping(index=self.index_name)
+            properties = mapping.get(self.index_name, {}).get("mappings", {}).get("properties", {})
+            missing = {
+                name: {"type": "integer"}
+                for name in ("page_start", "page_end")
+                if name not in properties
+            }
+            if not missing:
+                return False
+            self.client.indices.put_mapping(index=self.index_name, body={"properties": missing})
+            logger.info("Added %s mapping to %s", ", ".join(sorted(missing)), self.index_name)
+            return True
+        except Exception as e:
+            logger.error(f"Error ensuring page mapping: {e}")
             raise
 
     def _create_rrf_pipeline(self, force: bool = False) -> bool:

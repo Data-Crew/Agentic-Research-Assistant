@@ -8,6 +8,7 @@ from fastapi.responses import StreamingResponse
 from src.dependencies import CacheDep, EmbeddingsDep, LangfuseDep, LLMRegistryDep, OpenSearchDep
 from src.exceptions import LLMBackendError, LLMException
 from src.schemas.api.ask import AskRequest, AskResponse
+from src.schemas.api.citation import citations_from_hits, read_section
 from src.services.langfuse.tracer import RAGTracer
 from src.services.source_resolver import resolve_pdf_source
 
@@ -77,13 +78,17 @@ async def _prepare_chunks_and_sources(
             title = hit.get("title", "")
             pdf_url = hit.get("pdf_url", "")
 
-            # Minimal chunk data for LLM
+            # Chunk data for the LLM prompt and for per-chunk citations
             chunks.append(
                 {
                     "arxiv_id": arxiv_id,
                     "chunk_text": hit.get("chunk_text", hit.get("abstract", "")),
                     "title": title,
                     "pdf_url": pdf_url,
+                    "section_title": read_section(hit),
+                    "page_start": hit.get("page_start"),
+                    "page_end": hit.get("page_end"),
+                    "score": hit.get("score", 0.0),
                 }
             )
 
@@ -141,6 +146,7 @@ async def ask_question(
                     query=request.query,
                     answer="I couldn't find any relevant information in the papers to answer your question.",
                     sources=[],
+                    citations=[],
                     chunks_used=0,
                     search_mode="bm25" if not request.use_hybrid else "hybrid",
                     llm_backend=resolved.backend.value,
@@ -176,6 +182,8 @@ async def ask_question(
                 query=request.query,
                 answer=answer,
                 sources=sources,
+                # One citation per chunk used, not one per document
+                citations=citations_from_hits(chunks),
                 chunks_used=len(chunks),
                 search_mode="bm25" if not request.use_hybrid else "hybrid",
                 llm_backend=resolved.backend.value,
@@ -238,6 +246,7 @@ async def ask_question_stream(
                             # Send metadata first (same format as non-cached)
                             metadata_response = {
                                 "sources": cached_response.sources,
+                                "citations": [c.model_dump() for c in cached_response.citations],
                                 "chunks_used": cached_response.chunks_used,
                                 "search_mode": cached_response.search_mode,
                                 "llm_backend": cached_response.llm_backend,
@@ -268,6 +277,7 @@ async def ask_question_stream(
                 search_mode = "bm25" if not request.use_hybrid else "hybrid"
                 metadata_response = {
                     "sources": sources,
+                    "citations": [c.model_dump() for c in citations_from_hits(chunks)],
                     "chunks_used": len(chunks),
                     "search_mode": search_mode,
                     "llm_backend": resolved.backend.value,
@@ -309,6 +319,7 @@ async def ask_question_stream(
                             query=request.query,
                             answer=full_response,
                             sources=sources,
+                            citations=citations_from_hits(chunks),
                             chunks_used=len(chunks),
                             search_mode=search_mode,
                             llm_backend=resolved.backend.value,

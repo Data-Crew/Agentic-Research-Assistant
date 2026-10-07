@@ -52,12 +52,25 @@ class RAGPromptBuilder:
 
             # Citation label: title + id when available, otherwise id alone
             label = f"{title} ({arxiv_id})" if (title and arxiv_id) else (arxiv_id or "Untitled")
-            prompt += f"[{i}. {label}]\n"
+
+            # Section and page travel with the passage so the answer can name them
+            section = (chunk.get("section_title") or chunk.get("section_name") or chunk.get("section") or "").strip()
+            page_start = chunk.get("page_start")
+            page_end = chunk.get("page_end") or page_start
+            locator = []
+            if section:
+                locator.append(f"section: {section}")
+            if page_start:
+                pages = f"p. {page_start}" if page_end == page_start else f"pp. {page_start}-{page_end}"
+                locator.append(pages)
+
+            prompt += f"[{i}. {label}{' — ' + ', '.join(locator) if locator else ''}]\n"
             prompt += f"{chunk_text}\n\n"
 
         prompt += f"### Question:\n{query}\n\n"
         prompt += (
-            "### Answer:\nProvide a natural, conversational response (not JSON) and cite sources using the [number. title (id)] format shown above.\n\n"
+            "### Answer:\nProvide a natural, conversational response (not JSON) and cite sources using the "
+            "[number. title (id)] format shown above, naming the section and page when the excerpt lists them.\n\n"
         )
 
         return prompt

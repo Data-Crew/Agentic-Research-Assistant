@@ -7,21 +7,42 @@ from docling.datamodel.base_models import InputFormat
 from docling.datamodel.pipeline_options import PdfPipelineOptions
 from docling.document_converter import DocumentConverter, PdfFormatOption
 from src.exceptions import PDFParsingException, PDFValidationError
-from src.schemas.pdf_parser.models import PaperFigure, PaperSection, PaperTable, ParserType, PdfContent
+from src.schemas.pdf_parser.models import (
+    PaperFigure,
+    PaperSection,
+    PaperTable,
+    ParserType,
+    PdfContent,
+    SectionBlock,
+)
 
 logger = logging.getLogger(__name__)
+
+#: Pages per window when a whole-document convert runs out of memory.
+PAGE_WINDOW = 25
+
+#: Docling labels that start a new section instead of adding body text.
+HEADING_LABELS = ("title", "section_header")
 
 
 class DoclingParser:
     """Docling PDF parser for scientific document processing."""
 
-    def __init__(self, max_pages: int, max_file_size_mb: int, do_ocr: bool = False, do_table_structure: bool = True):
+    def __init__(
+        self,
+        max_pages: int,
+        max_file_size_mb: int,
+        do_ocr: bool = False,
+        do_table_structure: bool = True,
+        page_window: int = PAGE_WINDOW,
+    ):
         """Initialize DocumentConverter with optimized pipeline options.
 
         :param max_pages: Maximum number of pages to process
         :param max_file_size_mb: Maximum file size in MB
         :param do_ocr: Enable OCR for scanned PDFs (default: False, very slow)
         :param do_table_structure: Extract table structures (default: True)
+        :param page_window: Pages per window when a whole-document convert runs out of memory
         """
         # Configure pipeline options
         pipeline_options = PdfPipelineOptions(
@@ -33,6 +54,7 @@ class DoclingParser:
         self._warmed_up = False
         self.max_pages = max_pages
         self.max_file_size_bytes = max_file_size_mb * 1024 * 1024
+        self.page_window = page_window
 
     def _warm_up_models(self):
         """Pre-warm the models with a small dummy document to avoid cold start."""
@@ -88,6 +110,145 @@ class DoclingParser:
             logger.error(f"Error validating PDF {pdf_path}: {e}")
             raise PDFValidationError(f"Error validating PDF {pdf_path}: {e}")
 
+    @staticmethod
+    def _page_span(element) -> tuple[Optional[int], Optional[int]]:
+        """Read the page provenance Docling attaches to a text element.
+
+        In this Docling version every item in ``element.prov`` is a
+        ProvenanceItem carrying a 1-based ``page_no``. An element can span more
+        than one page, so the span is the min/max across its provenance.
+        Windowed converts report absolute page numbers, so no offset is needed.
+
+        :param element: A Docling text element
+        :returns: ``(page_start, page_end)``, or ``(None, None)`` with no provenance
+        """
+        prov = getattr(element, "prov", None) or []
+        pages = [p.page_no for p in prov if getattr(p, "page_no", None) is not None]
+        if not pages:
+            return None, None
+        return min(pages), max(pages)
+
+    @classmethod
+    def _sections_from_document(cls, doc, sections: Optional[list] = None) -> list:
+        """Build sections with page ranges from a converted Docling document.
+
+        :param doc: Docling document
+        :param sections: Existing sections to append to (for windowed converts)
+        :returns: List of PaperSection, each with its page range and block spans
+        """
+        out = sections if sections is not None else []
+        title = "Content"
+        parts: list[str] = []
+        blocks: list[SectionBlock] = []
+        # Carried forward so a block without provenance still lands on a page.
+        last_page = None
+
+        def flush():
+            nonlocal title, parts, blocks
+            content = "\n".join(parts).strip()
+            if content:
+                pages = [b.page_start for b in blocks] + [b.page_end for b in blocks]
+                out.append(
+                    PaperSection(
+                        title=title,
+                        content=content,
+                        page_start=min(pages) if pages else None,
+                        page_end=max(pages) if pages else None,
+                        blocks=list(blocks),
+                    )
+                )
+            parts = []
+            blocks = []
+
+        for element in getattr(doc, "texts", []) or []:
+            label = getattr(element, "label", None)
+            label = getattr(label, "value", label)
+            text = (getattr(element, "text", "") or "").strip()
+            start, end = cls._page_span(element)
+            if start is not None:
+                last_page = end
+
+            if label in HEADING_LABELS:
+                flush()
+                title = text or "Content"
+                continue
+
+            if not text:
+                continue
+
+            parts.append(text)
+            page_start = start if start is not None else last_page
+            page_end = end if end is not None else last_page
+            if page_start is not None and page_end is not None:
+                blocks.append(
+                    SectionBlock(
+                        word_count=len(text.split()),
+                        page_start=page_start,
+                        page_end=page_end,
+                    )
+                )
+
+        flush()
+        return out
+
+    @staticmethod
+    def _looks_like_memory_pressure(exc: Exception) -> bool:
+        """True when an exception reads like the converter ran out of memory."""
+        if isinstance(exc, MemoryError):
+            return True
+        msg = str(exc).lower()
+        return "memory" in msg or "out of ram" in msg or "cannot allocate" in msg
+
+    def _page_count(self, pdf_path: Path) -> int:
+        """Page count of the PDF, used to lay out windows."""
+        pdf_doc = pdfium.PdfDocument(str(pdf_path))
+        try:
+            return len(pdf_doc)
+        finally:
+            pdf_doc.close()
+
+    def _extract_content(self, pdf_path: Path) -> tuple[list, str, bool]:
+        """Convert the PDF and extract sections, windowing only if forced to.
+
+        :param pdf_path: Path to the PDF
+        :returns: ``(sections, raw_text, windowed)``
+        """
+        try:
+            result = self._converter.convert(
+                str(pdf_path),
+                max_num_pages=self.max_pages,
+                max_file_size=self.max_file_size_bytes,
+            )
+            doc = result.document
+            return self._sections_from_document(doc), doc.export_to_text(), False
+        except Exception as e:
+            if not self._looks_like_memory_pressure(e):
+                raise
+            logger.warning(
+                "Whole-document convert ran out of memory for %s; retrying in %s-page windows",
+                pdf_path.name,
+                self.page_window,
+            )
+
+        total = min(self._page_count(pdf_path), self.max_pages)
+        sections: list = []
+        texts: list[str] = []
+
+        for first in range(1, total + 1, self.page_window):
+            last = min(first + self.page_window - 1, total)
+            logger.info("Converting %s pages %s-%s", pdf_path.name, first, last)
+            result = self._converter.convert(
+                str(pdf_path),
+                max_file_size=self.max_file_size_bytes,
+                page_range=(first, last),
+            )
+            doc = result.document
+            # Pages come from provenance, which stays absolute across windows.
+            self._sections_from_document(doc, sections)
+            texts.append(doc.export_to_text())
+
+        return sections, "\n".join(texts), True
+
     def parse_pdf(self, pdf_path: Path) -> Optional[PdfContent]:
         """Parse PDF using Docling parser.
         Limited to 20 pages to avoid memory issues with large papers.
@@ -102,42 +263,23 @@ class DoclingParser:
             # Warm up models on first use
             self._warm_up_models()
 
-            # Convert PDF using the modern API
-            # Limit processing to avoid memory issues with large papers
-            result = self._converter.convert(str(pdf_path), max_num_pages=self.max_pages, max_file_size=self.max_file_size_bytes)
-
-            # Extract structured content
-            doc = result.document
-
-            # Extract sections from document structure
-            sections = []
-            current_section = {"title": "Content", "content": ""}
-
-            for element in doc.texts:
-                if hasattr(element, "label") and element.label in ["title", "section_header"]:
-                    # Save previous section if it has content
-                    if current_section["content"].strip():
-                        sections.append(PaperSection(title=current_section["title"], content=current_section["content"].strip()))
-                    # Start new section
-                    current_section = {"title": element.text.strip(), "content": ""}
-                else:
-                    # Add content to current section
-                    if hasattr(element, "text") and element.text:
-                        current_section["content"] += element.text + "\n"
-
-            # Add final section
-            if current_section["content"].strip():
-                sections.append(PaperSection(title=current_section["title"], content=current_section["content"].strip()))
+            # One convert for the whole document; fall back to page windows only
+            # if that runs out of memory. Windows stay one logical document.
+            sections, raw_text, windowed = self._extract_content(pdf_path)
 
             # Focus on what arXiv API doesn't provide: structured full text content only
             return PdfContent(
                 sections=sections,
                 figures=[],  # Removed: basic metadata not useful
                 tables=[],  # Removed: basic metadata not useful
-                raw_text=doc.export_to_text(),
+                raw_text=raw_text,
                 references=[],
                 parser_used=ParserType.DOCLING,
-                metadata={"source": "docling", "note": "Content extracted from PDF, metadata comes from arXiv API"},
+                metadata={
+                    "source": "docling",
+                    "note": "Content extracted from PDF, metadata comes from arXiv API",
+                    "windowed": windowed,
+                },
             )
 
         except PDFValidationError as e:

@@ -10,12 +10,30 @@ class ParserType(str, Enum):
     DOCLING = "docling"
 
 
+class SectionBlock(BaseModel):
+    """One text block inside a section, with the page it came from.
+
+    Kept so the chunker can narrow a chunk's page range when it splits a
+    section by words, instead of falling back to the whole section's range.
+    """
+
+    word_count: int = Field(..., description="Words contributed by this block", ge=0)
+    page_start: int = Field(..., description="First page of this block (1-based)", ge=1)
+    page_end: int = Field(..., description="Last page of this block (1-based)", ge=1)
+
+
 class PaperSection(BaseModel):
     """Represents a section of a paper."""
 
     title: str = Field(..., description="Section title")
     content: str = Field(..., description="Section content")
     level: int = Field(default=1, description="Section hierarchy level")
+    page_start: Optional[int] = Field(None, description="First page of the section (1-based)", ge=1)
+    page_end: Optional[int] = Field(None, description="Last page of the section (1-based)", ge=1)
+    blocks: List[SectionBlock] = Field(
+        default_factory=list,
+        description="Per-block page spans, in reading order, for page-range refinement",
+    )
 
 
 class PaperFigure(BaseModel):

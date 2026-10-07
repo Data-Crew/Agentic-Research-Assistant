@@ -86,6 +86,8 @@ class HybridIndexingService:
                     "start_char": chunk.metadata.start_char,
                     "end_char": chunk.metadata.end_char,
                     "section_title": chunk.metadata.section_title,
+                    "page_start": chunk.metadata.page_start,
+                    "page_end": chunk.metadata.page_end,
                     "embedding_model": "jina-embeddings-v3",
                     # Denormalized paper metadata for efficient search
                     "title": paper_data.get("title", ""),

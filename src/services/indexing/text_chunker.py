@@ -51,6 +51,136 @@ class TextChunker:
         """
         return " ".join(words)
 
+
+    # ------------------------------------------------------------------ pages
+
+    @staticmethod
+    def _normalize_blocks(blocks) -> List[tuple]:
+        """Normalize section blocks to ``(word_count, page_start, page_end)``.
+
+        Blocks arrive as Pydantic models fresh from the parser and as plain
+        dicts when the sections are read back from the database.
+        """
+        out: List[tuple] = []
+        for b in blocks or []:
+            if isinstance(b, dict):
+                wc, ps, pe = b.get("word_count"), b.get("page_start"), b.get("page_end")
+            else:
+                wc, ps, pe = (
+                    getattr(b, "word_count", None),
+                    getattr(b, "page_start", None),
+                    getattr(b, "page_end", None),
+                )
+            if wc is None or ps is None or pe is None:
+                continue
+            out.append((int(wc), int(ps), int(pe)))
+        return out
+
+    @staticmethod
+    def _resolve_page_range(blocks: List[tuple], word_start: int, word_end: int, fallback: tuple) -> tuple:
+        """Page range of the blocks overlapping ``[word_start, word_end)``.
+
+        Used when a section is split by words: each piece gets the pages of the
+        blocks that actually make it up. Falls back to the section's own range
+        when the window cannot be narrowed.
+
+        :param blocks: Normalized ``(word_count, page_start, page_end)`` tuples
+        :param word_start: First word of the piece, relative to section content
+        :param word_end: One past the last word of the piece
+        :param fallback: Section-level ``(page_start, page_end)``
+        :returns: ``(page_start, page_end)``
+        """
+        if not blocks or word_end <= word_start:
+            return fallback
+
+        cursor = 0
+        starts: List[int] = []
+        ends: List[int] = []
+        for word_count, page_start, page_end in blocks:
+            block_start, block_end = cursor, cursor + word_count
+            cursor = block_end
+            if block_end <= word_start:
+                continue
+            if block_start >= word_end:
+                break
+            starts.append(page_start)
+            ends.append(page_end)
+
+        if not starts:
+            return fallback
+        return min(starts), max(ends)
+
+    def _parse_section_records(self, sections: Union[Dict[str, str], str, list]) -> List[Dict]:
+        """Parse sections into records that keep page provenance.
+
+        ``_parse_sections`` collapses sections into a title-keyed dict, which
+        drops the page range. Chunking needs the range, so it uses this instead.
+        """
+        raw = sections
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except json.JSONDecodeError:
+                logger.warning("Failed to parse sections JSON")
+                return []
+
+        records: List[Dict] = []
+
+        if isinstance(raw, dict):
+            for title, content in raw.items():
+                records.append(
+                    {"title": title, "content": str(content or ""), "page_start": None, "page_end": None, "blocks": []}
+                )
+            return records
+
+        if isinstance(raw, list):
+            for i, section in enumerate(raw):
+                if isinstance(section, dict):
+                    records.append(
+                        {
+                            "title": section.get("title", section.get("heading", f"Section {i + 1}")),
+                            "content": str(section.get("content", section.get("text", "")) or ""),
+                            "page_start": section.get("page_start"),
+                            "page_end": section.get("page_end"),
+                            "blocks": self._normalize_blocks(section.get("blocks")),
+                        }
+                    )
+                else:
+                    records.append(
+                        {
+                            "title": f"Section {i + 1}",
+                            "content": str(section),
+                            "page_start": getattr(section, "page_start", None),
+                            "page_end": getattr(section, "page_end", None),
+                            "blocks": self._normalize_blocks(getattr(section, "blocks", None)),
+                        }
+                    )
+            return records
+
+        return records
+
+    def _filter_section_records(self, records: List[Dict], abstract: str) -> List[Dict]:
+        """Same filtering as ``_filter_sections``, keeping the page range."""
+        abstract_words = set(abstract.lower().split())
+        kept: List[Dict] = []
+
+        for rec in records:
+            content = (rec.get("content") or "").strip()
+            title = rec.get("title") or ""
+            if not content:
+                continue
+            if self._is_metadata_section(title):
+                continue
+            if self._is_duplicate_abstract(content, abstract, abstract_words):
+                logger.debug(f"Skipping duplicate abstract section: {title}")
+                continue
+            if len(content.split()) < 20 and self._is_metadata_content(content):
+                logger.debug(f"Skipping metadata section: {title}")
+                continue
+            kept.append({**rec, "content": content})
+
+        return kept
+
     def chunk_paper(
         self,
         title: str,
@@ -90,14 +220,28 @@ class TextChunker:
         logger.info(f"Using traditional word-based chunking for {arxiv_id}")
         return self.chunk_text(full_text, arxiv_id, paper_id)
 
-    def chunk_text(self, text: str, arxiv_id: str, paper_id: str) -> List[TextChunk]:
+    def chunk_text(
+        self,
+        text: str,
+        arxiv_id: str,
+        paper_id: str,
+        section_title: Optional[str] = None,
+        page_range: Optional[tuple] = None,
+        blocks: Optional[List[tuple]] = None,
+        word_offset: int = 0,
+    ) -> List[TextChunk]:
         """Chunk text into overlapping segments.
 
         :param text: Full text to chunk
         :param arxiv_id: ArXiv ID of the paper
         :param paper_id: Database ID of the paper
+        :param section_title: Section this text belongs to, kept on every chunk
+        :param page_range: Section ``(page_start, page_end)`` used as the fallback
+        :param blocks: Normalized section blocks, to narrow each chunk's pages
+        :param word_offset: Words of ``text`` that precede the section content
         :returns: List of text chunks with metadata
         """
+        fallback = page_range or (None, None)
         if not text or not text.strip():
             logger.warning(f"Empty text provided for paper {arxiv_id}")
             return []
@@ -109,9 +253,11 @@ class TextChunker:
             logger.warning(f"Text for paper {arxiv_id} has only {len(words)} words, less than minimum {self.min_chunk_size}")
             # Return single chunk if text is too small
             if words:
+                # _reconstruct_text takes only the word list; passing `text` too
+                # raised TypeError on every short input before this fix.
                 return [
                     TextChunk(
-                        text=self._reconstruct_text(words, text),
+                        text=self._reconstruct_text(words),
                         metadata=ChunkMetadata(
                             chunk_index=0,
                             start_char=0,
@@ -119,6 +265,9 @@ class TextChunker:
                             word_count=len(words),
                             overlap_with_previous=0,
                             overlap_with_next=0,
+                            section_title=section_title,
+                            page_start=fallback[0],
+                            page_end=fallback[1],
                         ),
                         arxiv_id=arxiv_id,
                         paper_id=paper_id,
@@ -147,6 +296,15 @@ class TextChunker:
             overlap_with_previous = min(self.overlap_size, chunk_start) if chunk_start > 0 else 0
             overlap_with_next = self.overlap_size if chunk_end < len(words) else 0
 
+            # Pages of the blocks this chunk is actually made of, relative to
+            # the section content (the caller says how many words precede it).
+            page_start, page_end = self._resolve_page_range(
+                blocks or [],
+                max(chunk_start - word_offset, 0),
+                max(chunk_end - word_offset, 0),
+                fallback,
+            )
+
             # Create chunk
             chunk = TextChunk(
                 text=chunk_text,
@@ -157,7 +315,9 @@ class TextChunker:
                     word_count=len(chunk_words),
                     overlap_with_previous=overlap_with_previous,
                     overlap_with_next=overlap_with_next,
-                    section_title=None,  # Could be enhanced with section detection
+                    section_title=section_title,
+                    page_start=page_start,
+                    page_end=page_end,
                 ),
                 arxiv_id=arxiv_id,
                 paper_id=paper_id,
@@ -188,14 +348,13 @@ class TextChunker:
         :param sections: Sections data
         :returns: List of text chunks
         """
-        # Parse sections data
-        sections_dict = self._parse_sections(sections)
-        if not sections_dict:
+        # Parse sections as records so the page range survives
+        records = self._parse_section_records(sections)
+        if not records:
             return []
 
-        # Filter and clean sections
-        sections_dict = self._filter_sections(sections_dict, abstract)
-        if not sections_dict:
+        records = self._filter_section_records(records, abstract)
+        if not records:
             logger.warning(f"No meaningful sections found after filtering for {arxiv_id}")
             return []
 
@@ -206,25 +365,26 @@ class TextChunker:
         chunks = []
         small_sections = []  # Buffer for combining small sections
 
-        section_items = list(sections_dict.items())
-
-        for i, (section_title, section_content) in enumerate(section_items):
-            content_str = str(section_content) if section_content else ""
+        for i, record in enumerate(records):
+            section_title = record["title"]
+            content_str = record["content"]
+            pages = (record.get("page_start"), record.get("page_end"))
+            blocks = record.get("blocks") or []
             section_words = len(content_str.split())
 
             if section_words < 100:
                 # Collect small sections to combine later
-                small_sections.append((section_title, content_str, section_words))
+                small_sections.append((section_title, content_str, section_words, pages))
 
                 # If this is the last section or next section is large, process accumulated small sections
-                if i == len(section_items) - 1 or len(str(section_items[i + 1][1]).split()) >= 100:
+                if i == len(records) - 1 or len(records[i + 1]["content"].split()) >= 100:
                     chunks.extend(self._create_combined_chunk(header, small_sections, chunks, arxiv_id, paper_id))
                     small_sections = []
 
             elif 100 <= section_words <= 800:
                 # Perfect size - create single chunk
                 chunk_text = f"{header}Section: {section_title}\n\n{content_str}"
-                chunk = self._create_section_chunk(chunk_text, section_title, len(chunks), arxiv_id, paper_id)
+                chunk = self._create_section_chunk(chunk_text, section_title, len(chunks), arxiv_id, paper_id, pages)
                 chunks.append(chunk)
 
             else:
@@ -234,7 +394,7 @@ class TextChunker:
 
                 # Use traditional chunking but with section context
                 section_chunks = self._split_large_section(
-                    full_section_text, header, section_title, len(chunks), arxiv_id, paper_id
+                    full_section_text, header, section_title, len(chunks), arxiv_id, paper_id, pages, blocks
                 )
                 chunks.extend(section_chunks)
 
@@ -397,10 +557,18 @@ class TextChunker:
         # Combine all small sections
         combined_content = []
         total_words = 0
+        starts = []
+        ends = []
 
-        for section_title, content, word_count in small_sections:
+        for section_title, content, word_count, pages in small_sections:
             combined_content.append(f"Section: {section_title}\n\n{content}")
             total_words += word_count
+            if pages[0] is not None:
+                starts.append(pages[0])
+            if pages[1] is not None:
+                ends.append(pages[1])
+
+        combined_pages = (min(starts) if starts else None, max(ends) if ends else None)
 
         combined_text = f"{header}{'\\n\\n'.join(combined_content)}"
 
@@ -421,6 +589,14 @@ class TextChunker:
                     overlap_with_previous=0,
                     overlap_with_next=0,
                     section_title=f"{prev_chunk.metadata.section_title} + Combined",
+                    page_start=min(
+                        [v for v in (prev_chunk.metadata.page_start, combined_pages[0]) if v is not None],
+                        default=None,
+                    ),
+                    page_end=max(
+                        [v for v in (prev_chunk.metadata.page_end, combined_pages[1]) if v is not None],
+                        default=None,
+                    ),
                 ),
                 arxiv_id=arxiv_id,
                 paper_id=paper_id,
@@ -428,16 +604,24 @@ class TextChunker:
             return []
 
         # Create new chunk with combined content
-        sections_titles = [title for title, _, _ in small_sections]
+        sections_titles = [title for title, _, _, _ in small_sections]
         combined_title = " + ".join(sections_titles[:3])  # Limit title length
         if len(sections_titles) > 3:
             combined_title += f" + {len(sections_titles) - 3} more"
 
-        chunk = self._create_section_chunk(combined_text, combined_title, len(existing_chunks), arxiv_id, paper_id)
+        chunk = self._create_section_chunk(
+            combined_text, combined_title, len(existing_chunks), arxiv_id, paper_id, combined_pages
+        )
         return [chunk]
 
     def _create_section_chunk(
-        self, chunk_text: str, section_title: str, chunk_index: int, arxiv_id: str, paper_id: str
+        self,
+        chunk_text: str,
+        section_title: str,
+        chunk_index: int,
+        arxiv_id: str,
+        paper_id: str,
+        pages: tuple = (None, None),
     ) -> TextChunk:
         """Create a single section-based chunk."""
         return TextChunk(
@@ -450,20 +634,43 @@ class TextChunker:
                 overlap_with_previous=0,
                 overlap_with_next=0,
                 section_title=section_title,
+                page_start=pages[0],
+                page_end=pages[1],
             ),
             arxiv_id=arxiv_id,
             paper_id=paper_id,
         )
 
     def _split_large_section(
-        self, full_section_text: str, header: str, section_title: str, base_chunk_index: int, arxiv_id: str, paper_id: str
+        self,
+        full_section_text: str,
+        header: str,
+        section_title: str,
+        base_chunk_index: int,
+        arxiv_id: str,
+        paper_id: str,
+        pages: tuple = (None, None),
+        blocks: Optional[List[tuple]] = None,
     ) -> List[TextChunk]:
         """Split large sections using traditional word-based chunking."""
         # Remove header from section text for chunking, then add back to each chunk
         section_only = full_section_text[len(header) :]
 
+        # section_only is "Section: <title>\n\n<content>", so the block offsets
+        # start after that prefix. Tell the chunker how many words to skip.
+        prefix = f"Section: {section_title}"
+        word_offset = len(prefix.split())
+
         # Use traditional chunking on section content
-        traditional_chunks = self.chunk_text(section_only, arxiv_id, paper_id)
+        traditional_chunks = self.chunk_text(
+            section_only,
+            arxiv_id,
+            paper_id,
+            section_title=section_title,
+            page_range=pages,
+            blocks=blocks,
+            word_offset=word_offset,
+        )
 
         # Add header to each chunk and update metadata
         enhanced_chunks = []
@@ -480,6 +687,8 @@ class TextChunker:
                     overlap_with_previous=chunk.metadata.overlap_with_previous,
                     overlap_with_next=chunk.metadata.overlap_with_next,
                     section_title=f"{section_title} (Part {i + 1})",
+                    page_start=chunk.metadata.page_start,
+                    page_end=chunk.metadata.page_end,
                 ),
                 arxiv_id=arxiv_id,
                 paper_id=paper_id,

@@ -351,3 +351,63 @@ class TestAgenticBackendSelection:
         detail = response.json()["detail"]
         assert "DGX__API_URL" in detail
         assert "not configured" in detail
+
+
+class TestAgenticCitations:
+    """Citations come back per chunk, bypassing the per-document dedupe."""
+
+    def test_citations_are_returned_per_chunk(self, client, mock_agentic_rag_service):
+        from src.schemas.api.citation import Citation
+
+        mock_agentic_rag_service.ask = AsyncMock(
+            return_value={
+                "query": "Who qualifies?",
+                "answer": "Grounded answer.",
+                "sources": ["https://example.test/p596.pdf"],
+                "citations": [
+                    Citation(
+                        arxiv_id="p596",
+                        title="Publication 596",
+                        section="Who Qualifies",
+                        page_start=7,
+                        page_end=8,
+                        snippet="You must meet the rules.",
+                        pdf_url="https://example.test/p596.pdf",
+                        score=1.5,
+                    ),
+                    Citation(
+                        arxiv_id="p596",
+                        title="Publication 596",
+                        section="Figuring the Credit",
+                        page_start=19,
+                        page_end=19,
+                        snippet="Use the worksheet.",
+                        pdf_url="https://example.test/p596.pdf",
+                        score=1.1,
+                    ),
+                ],
+                "chunks_used": 2,
+                "search_mode": "hybrid",
+                "reasoning_steps": [],
+                "retrieval_attempts": 1,
+                "rewritten_query": None,
+            }
+        )
+
+        response = client.post("/api/v1/ask-agentic", json={"query": "Who qualifies?"})
+
+        assert response.status_code == 200
+        data = response.json()
+
+        # one source, two citations from the same document
+        assert len(data["sources"]) == 1
+        assert len(data["citations"]) == 2
+        assert [c["section"] for c in data["citations"]] == ["Who Qualifies", "Figuring the Credit"]
+        assert [c["page_start"] for c in data["citations"]] == [7, 19]
+
+    def test_citations_default_to_empty(self, client, mock_agentic_rag_service):
+        """A run with no page provenance still answers."""
+        response = client.post("/api/v1/ask-agentic", json={"query": "What is machine learning?"})
+
+        assert response.status_code == 200
+        assert response.json()["citations"] == []

@@ -76,7 +76,9 @@ class PDFParserSettings(BaseConfigSettings):
         case_sensitive=False,
     )
 
-    max_pages: int = 30
+    # Operational sources (IRS publications and the like) run past 30 pages and
+    # the parser drops the whole PDF when it hits the ceiling.
+    max_pages: int = 50
     max_file_size_mb: int = 20
     do_ocr: bool = False
     do_table_structure: bool = True

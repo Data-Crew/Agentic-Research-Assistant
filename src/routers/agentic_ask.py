@@ -58,6 +58,7 @@ async def ask_agentic(
             query=result["query"],
             answer=result["answer"],
             sources=result.get("sources", []),
+            citations=result.get("citations", []),
             chunks_used=result.get("chunks_used", 0),
             search_mode=result.get("search_mode") or ("hybrid" if request.use_hybrid else "bm25"),
             llm_backend=result.get("llm_backend"),

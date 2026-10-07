@@ -5,7 +5,7 @@ from typing import Dict, List, Optional
 from langchain_core.messages import HumanMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import tools_condition
-
+from src.schemas.api.citation import citations_from_dicts
 from src.services.embeddings.jina_client import JinaEmbeddingsClient
 from src.services.langfuse.client import LangfuseTracer
 from src.services.llm.registry import LLMClientRegistry, ResolvedLLM
@@ -343,6 +343,7 @@ class AgenticRAGService:
             reasoning_steps = self._extract_reasoning_steps(result)
             metadata = result.get("metadata") or {}
             chunks_used = int(metadata.get("chunks_retrieved") or 0)
+            citations = citations_from_dicts(metadata.get("citations"))
             if chunks_used == 0 and sources:
                 # Fallback when older paths populate sources without chunks_retrieved
                 chunks_used = len(sources)
@@ -382,6 +383,7 @@ class AgenticRAGService:
                 "query": query,
                 "answer": answer,
                 "sources": sources,
+                "citations": citations,
                 "chunks_used": chunks_used,
                 "search_mode": "hybrid" if use_hybrid else "bm25",
                 "llm_backend": resolved.backend.value,

@@ -1,0 +1,647 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buscar bien antes de responder</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f4f3ef;
+    --card: #fffefb;
+    --ink: #1b1b18;
+    --muted: #6d6c65;
+    --line: #d7d4cb;
+    --words: #1a5fa3;
+    --words-soft: #e8f0f9;
+    --meaning: #9d4a1c;
+    --meaning-soft: #f8ece3;
+    --fuse: #1d6a4a;
+    --fuse-soft: #e6f1ec;
+    --radius: 14px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html {
+    /* Typography keyed to viewport height so one slide stays one screen. */
+    font-size: clamp(12px, 1.72vh, 20px);
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, .lead {
+    font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  /* ---------- slide shell ---------- */
+
+  .slide {
+    display: none;
+    height: 100svh;
+    padding: 4.5rem 3.5rem 5.5rem;
+    place-items: center;
+  }
+  .slide.is-active { display: grid; }
+
+  .inner {
+    width: 100%;
+    max-width: 68rem;
+  }
+
+  .kicker {
+    font-size: 0.95rem;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0 0 0.9rem;
+  }
+
+  h1 {
+    font-size: 3.1rem;
+    line-height: 1.12;
+    margin: 0 0 2.2rem;
+    max-width: 44ch;
+  }
+
+  .slide--center h1 { margin-bottom: 2.6rem; }
+
+  /* ---------- boxes ---------- */
+
+  .box {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 1.5rem 1.6rem;
+  }
+
+  .box h3 {
+    font-size: 1.45rem;
+    margin: 0 0 0.15rem;
+    font-weight: 600;
+  }
+
+  .term {
+    display: block;
+    font-size: 1rem;
+    color: var(--muted);
+    font-variant: small-caps;
+    letter-spacing: 0.06em;
+    margin-bottom: 0.75rem;
+  }
+
+  .box p {
+    font-size: 1.22rem;
+    line-height: 1.45;
+    margin: 0 0 0.45rem;
+  }
+  .box p:last-child { margin-bottom: 0; }
+
+  .fail {
+    color: var(--muted);
+    font-size: 1.1rem;
+  }
+
+  .box--words { border-top: 4px solid var(--words); }
+  .box--meaning { border-top: 4px solid var(--meaning); }
+  .box--fuse { border-top: 4px solid var(--fuse); background: var(--fuse-soft); }
+
+  /* ---------- arrows ---------- */
+
+  .arrow {
+    align-self: center;
+    justify-self: center;
+    position: relative;
+    width: 2.6rem;
+    height: 2px;
+    background: var(--line);
+    flex: none;
+  }
+  .arrow::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    top: 50%;
+    width: 0.62rem;
+    height: 0.62rem;
+    border-top: 2px solid var(--line);
+    border-right: 2px solid var(--line);
+    transform: translateY(-50%) rotate(45deg);
+  }
+  .arrow--down { transform: rotate(90deg); margin: 0.5rem 0; }
+
+  /* ---------- slide 1 ---------- */
+
+  .pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.6rem;
+  }
+
+  .merge {
+    display: grid;
+    place-items: center;
+    margin: 1.1rem 0;
+  }
+
+  .box--fuse h3 { color: var(--fuse); }
+
+  /* ---------- slide 2 ---------- */
+
+  .note {
+    font-size: 1.3rem;
+    line-height: 1.5;
+    color: var(--ink);
+    margin: 0 0 2.4rem;
+    max-width: 58ch;
+  }
+  .note b { font-weight: 600; }
+
+  .steps {
+    display: flex;
+    align-items: stretch;
+    gap: 0.4rem;
+    margin-bottom: 2.6rem;
+  }
+
+  .step {
+    flex: 1 1 0;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 1.35rem 1.4rem;
+  }
+  .step .num {
+    display: block;
+    font-size: 0.95rem;
+    color: var(--muted);
+    margin-bottom: 0.4rem;
+  }
+  .step h3 { font-size: 1.3rem; margin: 0 0 0.1rem; }
+  .step p { font-size: 1.12rem; line-height: 1.42; margin: 0; }
+  .step .tiny {
+    display: block;
+    margin-top: 0.55rem;
+    font-size: 0.98rem;
+    color: var(--muted);
+  }
+  .step--words { border-top: 4px solid var(--words); }
+  .step--meaning { border-top: 4px solid var(--meaning); }
+  .step--fuse { border-top: 4px solid var(--fuse); }
+
+  .examples {
+    border-top: 1px solid var(--line);
+    padding-top: 1.5rem;
+  }
+  .examples > .ctx {
+    font-size: 1rem;
+    color: var(--muted);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    margin: 0 0 1.1rem;
+  }
+  .ex {
+    display: grid;
+    grid-template-columns: 1.05fr 1fr;
+    gap: 1.4rem;
+    align-items: baseline;
+    margin-bottom: 1rem;
+  }
+  .ex:last-child { margin-bottom: 0; }
+  .ex .q {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 1.32rem;
+    line-height: 1.35;
+    margin: 0;
+  }
+  .ex .a { font-size: 1.12rem; line-height: 1.45; margin: 0; color: var(--muted); }
+  .tag {
+    display: inline-block;
+    font-size: 0.95rem;
+    font-weight: 600;
+    padding: 0.14rem 0.6rem;
+    border-radius: 999px;
+    margin-right: 0.5rem;
+  }
+  .tag--words { background: var(--words-soft); color: var(--words); }
+  .tag--meaning { background: var(--meaning-soft); color: var(--meaning); }
+
+  .footnote {
+    margin: 2.2rem 0 0;
+    font-size: 1.05rem;
+    color: var(--muted);
+  }
+
+  /* ---------- slide 3 ---------- */
+
+  .trio {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 1.4rem;
+    margin-bottom: 2rem;
+  }
+  .because {
+    display: block;
+    margin-top: 0.7rem;
+    padding-top: 0.7rem;
+    border-top: 1px dashed var(--line);
+    font-size: 1.08rem;
+    color: var(--muted);
+    line-height: 1.42;
+  }
+  .scope {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-left: 4px solid var(--fuse);
+    border-radius: 0 var(--radius) var(--radius) 0;
+    padding: 1.25rem 1.5rem;
+    font-size: 1.22rem;
+    line-height: 1.48;
+    margin: 0;
+  }
+
+  /* ---------- slide 4 ---------- */
+
+  .chain {
+    display: flex;
+    align-items: stretch;
+    gap: 0.3rem;
+    margin-bottom: 2.1rem;
+  }
+  .link {
+    flex: 1 1 0;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    padding: 1rem 1.05rem;
+    font-size: 1.05rem;
+    line-height: 1.38;
+  }
+  .link b { display: block; font-weight: 600; font-size: 1.12rem; margin-bottom: 0.2rem; }
+  .link--search { border-color: var(--fuse); background: var(--fuse-soft); }
+
+  .paths {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.4rem;
+    margin-bottom: 1.5rem;
+  }
+  .path { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.3rem 1.45rem; }
+  .path h3 { font-size: 1.3rem; margin: 0 0 0.5rem; }
+  .path p { font-size: 1.14rem; line-height: 1.45; margin: 0; }
+  .path--agentic { border-top: 4px solid var(--fuse); }
+  .path--linear { border-top: 4px solid var(--line); }
+
+  .defs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.4rem;
+    font-size: 1.1rem;
+    line-height: 1.45;
+    color: var(--muted);
+    margin-bottom: 1.4rem;
+  }
+  .defs b { color: var(--ink); font-variant: small-caps; letter-spacing: 0.05em; }
+
+  .swap {
+    border: 1px dashed var(--line);
+    border-radius: var(--radius);
+    padding: 1.1rem 1.4rem;
+    font-size: 1.12rem;
+    line-height: 1.45;
+    color: var(--muted);
+    margin: 0;
+  }
+  .swap b { color: var(--ink); font-weight: 600; }
+
+  /* ---------- slide 5 ---------- */
+
+  .takeaways { list-style: none; margin: 0 0 2.6rem; padding: 0; counter-reset: t; }
+  .takeaways li {
+    counter-increment: t;
+    display: grid;
+    grid-template-columns: 2.9rem 1fr;
+    gap: 0.9rem;
+    align-items: start;
+    padding: 1.15rem 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .takeaways li:first-child { border-top: 1px solid var(--line); }
+  .takeaways li::before {
+    content: counter(t);
+    font-family: Georgia, serif;
+    font-size: 1.7rem;
+    color: var(--muted);
+    line-height: 1;
+  }
+  .takeaways p { font-size: 1.42rem; line-height: 1.4; margin: 0; }
+  .takeaways .sub { display: block; font-size: 1.08rem; color: var(--muted); margin-top: 0.3rem; }
+
+  .lead {
+    font-size: 1.95rem;
+    line-height: 1.32;
+    margin: 0;
+    padding-left: 1.3rem;
+    border-left: 4px solid var(--fuse);
+    max-width: 46ch;
+  }
+
+  /* ---------- controls ---------- */
+
+  .controls {
+    position: fixed;
+    bottom: 1.4rem;
+    right: 1.8rem;
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    font-size: 1rem;
+  }
+  .controls button {
+    width: 2.6rem;
+    height: 2.6rem;
+    border-radius: 50%;
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--ink);
+    font-size: 1.1rem;
+    cursor: pointer;
+    line-height: 1;
+  }
+  .controls button:hover:not(:disabled) { border-color: var(--muted); }
+  .controls button:disabled { opacity: 0.32; cursor: default; }
+  .counter { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 3.4rem; text-align: center; }
+
+  .dots {
+    position: fixed;
+    bottom: 1.9rem;
+    left: 1.8rem;
+    display: flex;
+    gap: 0.55rem;
+  }
+  .dots button {
+    width: 0.62rem;
+    height: 0.62rem;
+    padding: 0;
+    border-radius: 50%;
+    border: none;
+    background: var(--line);
+    cursor: pointer;
+  }
+  .dots button.is-on { background: var(--ink); }
+
+  @media (max-width: 880px) {
+    .slide { padding: 3rem 1.5rem 5rem; }
+    h1 { font-size: 2.5rem; }
+    .pair, .trio, .paths, .defs, .ex { grid-template-columns: 1fr; }
+    .steps, .chain { flex-direction: column; }
+    .arrow { transform: rotate(90deg); margin: 0.35rem 0; }
+    .arrow--down { margin: 0.35rem 0; }
+    .dots { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ 1 ============ -->
+<section class="slide is-active" aria-label="Diapositiva 1">
+  <div class="inner">
+    <p class="kicker">1 · El problema</p>
+    <h1>Una sola forma de buscar no alcanza</h1>
+
+    <div class="pair">
+      <div class="box box--words">
+        <h3>Buscar por palabras</h3>
+        <span class="term">BM25</span>
+        <p>Encuentra el término exacto.</p>
+        <p class="fail">Se pierde si la pregunta está dicha de otra forma.</p>
+      </div>
+      <div class="box box--meaning">
+        <h3>Buscar por significado</h3>
+        <span class="term">vectores</span>
+        <p>Entiende la paráfrasis.</p>
+        <p class="fail">Se confunde con un término raro, una sigla o un nombre.</p>
+      </div>
+    </div>
+
+    <div class="merge"><span class="arrow arrow--down"></span></div>
+
+    <div class="box box--fuse">
+      <h3>Búsqueda híbrida</h3>
+      <p>Corre las dos y se queda con lo que cada una hace bien.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 2 ============ -->
+<section class="slide slide--center" aria-label="Diapositiva 2">
+  <div class="inner">
+    <p class="kicker">2 · Cómo funciona</p>
+    <h1>Tres pasos, una sola lista</h1>
+
+    <p class="note">
+      La unidad de búsqueda es el <b>chunk</b>: un pasaje, no el documento entero.
+      Por eso el sistema puede señalar dónde está la respuesta.
+    </p>
+
+    <div class="steps">
+      <div class="step step--words">
+        <span class="num">01</span>
+        <h3>Palabras</h3>
+        <p>BM25 ordena los pasajes por las palabras de la pregunta.</p>
+      </div>
+      <span class="arrow"></span>
+      <div class="step step--meaning">
+        <span class="num">02</span>
+        <h3>Significado</h3>
+        <p>Jina convierte la pregunta y los pasajes en vectores, y ordena por cercanía de significado.</p>
+        <span class="tiny">1024 dimensiones</span>
+      </div>
+      <span class="arrow"></span>
+      <div class="step step--fuse">
+        <span class="num">03</span>
+        <h3>Fusión</h3>
+        <p>RRF junta los dos rankings en una sola lista.</p>
+        <span class="tiny">Combina los puestos de cada lista, no los puntajes crudos.</span>
+      </div>
+    </div>
+
+    <div class="examples">
+      <p class="ctx">Mismo corpus · poblaciones sintéticas</p>
+
+      <div class="ex">
+        <p class="q">«¿Qué trabajos aplican IPF?»</p>
+        <p class="a"><span class="tag tag--words">ganan las palabras</span>La sigla está literal en el pasaje. El significado la diluye.</p>
+      </div>
+
+      <div class="ex">
+        <p class="q">«¿Cómo se arma una población artificial que respete los totales del censo?»</p>
+        <p class="a"><span class="tag tag--meaning">gana el significado</span>Ningún término coincide. La idea sí.</p>
+      </div>
+    </div>
+
+    <p class="footnote">Si no hay vector para la pregunta, queda solo BM25. La búsqueda sigue respondiendo.</p>
+  </div>
+</section>
+
+<!-- ============ 3 ============ -->
+<section class="slide" aria-label="Diapositiva 3">
+  <div class="inner">
+    <p class="kicker">3 · Por qué este stack</p>
+    <h1>Tres decisiones</h1>
+
+    <div class="trio">
+      <div class="box">
+        <h3>Un solo motor</h3>
+        <span class="term">OpenSearch</span>
+        <p>Hace palabras, vectores y la fusión.</p>
+        <span class="because">No hay que pegar dos buscadores y después explicar por qué no coinciden.</span>
+      </div>
+      <div class="box">
+        <h3>Embeddings de búsqueda</h3>
+        <span class="term">Jina</span>
+        <p>Un modelo hecho para buscar: la pregunta y el pasaje no se codifican igual.</p>
+        <span class="because">No es un modelo de chat usado como buscador.</span>
+      </div>
+      <div class="box">
+        <h3>El vector junto al texto</h3>
+        <span class="term">un índice</span>
+        <p>Cada pasaje guarda su vector al lado de lo que dice.</p>
+        <span class="because">La misma búsqueda sirve para inspeccionar pasajes y para alimentar al modelo que responde.</span>
+      </div>
+    </div>
+
+    <p class="scope">
+      Ingestar por dominio —&nbsp;IA, poblaciones sintéticas, grafos de conocimiento&nbsp;— permite
+      hacer la misma pregunta al corpus entero o a un solo tema. Lo que se elige es el alcance.
+    </p>
+  </div>
+</section>
+
+<!-- ============ 4 ============ -->
+<section class="slide" aria-label="Diapositiva 4">
+  <div class="inner">
+    <p class="kicker">4 · De la búsqueda a un sistema</p>
+    <h1>La búsqueda es el centro, no el final</h1>
+
+    <div class="chain">
+      <div class="link"><b>Entran</b>Los documentos llegan por dominio.</div>
+      <span class="arrow"></span>
+      <div class="link"><b>Se parten</b>Se cortan en pasajes y se indexan.</div>
+      <span class="arrow"></span>
+      <div class="link"><b>Se pregunta</b>Una API recibe la pregunta.</div>
+      <span class="arrow"></span>
+      <div class="link link--search"><b>Se busca</b>La búsqueda híbrida devuelve pasajes.</div>
+      <span class="arrow"></span>
+      <div class="link"><b>Se redacta</b>Un modelo responde usando solo esos pasajes.</div>
+    </div>
+
+    <div class="paths">
+      <div class="path path--linear">
+        <h3>Lineal</h3>
+        <p>Una búsqueda, una respuesta.</p>
+      </div>
+      <div class="path path--agentic">
+        <h3>Agéntico</h3>
+        <p>Decide si la pregunta corresponde al corpus. Mira si los pasajes alcanzan. Si no, reformula y busca una vez más. Después redacta.</p>
+      </div>
+    </div>
+
+    <div class="defs">
+      <p><b>LangGraph</b> — ese flujo de decisiones.</p>
+      <p><b>Langfuse</b> — el registro del recorrido, para ver si la respuesta se apoyó en los pasajes correctos.</p>
+    </div>
+
+    <p class="swap">
+      El modelo que redacta puede ser <b>local</b> o un <b>DGX remoto</b>. La búsqueda no cambia.
+    </p>
+  </div>
+</section>
+
+<!-- ============ 5 ============ -->
+<section class="slide" aria-label="Diapositiva 5">
+  <div class="inner">
+    <p class="kicker">5 · Qué se lleva</p>
+    <h1>Tres ideas</h1>
+
+    <ol class="takeaways">
+      <li><p>Híbrido es precisión de términos más recuerdo de paráfrasis.</p></li>
+      <li>
+        <p>El stack separa buscar de redactar.
+        <span class="sub">Buscar es OpenSearch y Jina. Redactar es el modelo. Se cambian por separado.</span></p>
+      </li>
+      <li>
+        <p>Un agente no es un chat más largo: es un control sobre la búsqueda.
+        <span class="sub">Y queda registrado, así que se puede auditar.</span></p>
+      </li>
+    </ol>
+
+    <p class="lead">La calidad de la respuesta depende de qué pasaje se encontró, no solo de qué modelo redacta.</p>
+  </div>
+</section>
+
+<div class="dots" role="tablist" aria-label="Ir a diapositiva"></div>
+
+<nav class="controls" aria-label="Navegación">
+  <button id="prev" aria-label="Anterior">&#8592;</button>
+  <span class="counter" id="counter">1 / 5</span>
+  <button id="next" aria-label="Siguiente">&#8594;</button>
+</nav>
+
+<script>
+  var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
+  var prev = document.getElementById('prev');
+  var next = document.getElementById('next');
+  var counter = document.getElementById('counter');
+  var dotWrap = document.querySelector('.dots');
+  var i = 0;
+
+  slides.forEach(function (_, n) {
+    var d = document.createElement('button');
+    d.setAttribute('role', 'tab');
+    d.setAttribute('aria-label', 'Diapositiva ' + (n + 1));
+    d.addEventListener('click', function () { go(n); });
+    dotWrap.appendChild(d);
+  });
+  var dots = Array.prototype.slice.call(dotWrap.children);
+
+  function go(n) {
+    i = Math.max(0, Math.min(slides.length - 1, n));
+    slides.forEach(function (s, k) {
+      s.classList.toggle('is-active', k === i);
+      s.setAttribute('aria-hidden', k === i ? 'false' : 'true');
+    });
+    dots.forEach(function (d, k) {
+      d.classList.toggle('is-on', k === i);
+      d.setAttribute('aria-selected', k === i ? 'true' : 'false');
+    });
+    counter.textContent = (i + 1) + ' / ' + slides.length;
+    prev.disabled = i === 0;
+    next.disabled = i === slides.length - 1;
+    if (location.hash !== '#' + (i + 1)) history.replaceState(null, '', '#' + (i + 1));
+  }
+
+  prev.addEventListener('click', function () { go(i - 1); });
+  next.addEventListener('click', function () { go(i + 1); });
+
+  document.addEventListener('keydown', function (e) {
+    var k = e.key;
+    if (k === 'ArrowRight' || k === 'ArrowDown' || k === 'PageDown' || k === ' ') { go(i + 1); e.preventDefault(); }
+    else if (k === 'ArrowLeft' || k === 'ArrowUp' || k === 'PageUp') { go(i - 1); e.preventDefault(); }
+    else if (k === 'Home') { go(0); e.preventDefault(); }
+    else if (k === 'End') { go(slides.length - 1); e.preventDefault(); }
+  });
+
+  var start = parseInt((location.hash || '').replace('#', ''), 10);
+  go(isNaN(start) ? 0 : start - 1);
+</script>
+</body>
+</html>
