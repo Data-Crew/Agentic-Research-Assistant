@@ -6,6 +6,7 @@ one per document, so two passages from the same paper cite separately.
 """
 
 import logging
+import re
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -29,7 +30,29 @@ def read_section(hit: Dict[str, Any]) -> str:
     return (hit.get("section_title") or hit.get("section_name") or hit.get("section") or "").strip()
 
 
-def strip_chunk_header(text: str, title: str = "", abstract: str = "") -> str:
+#: Bookkeeping the chunker appends to a section title: "(Part 2)", "+ Combined".
+_SECTION_SUFFIX_RE = re.compile(r"\s*\(Part \d+\)\s*$|\s*\+ Combined\s*$")
+
+
+def section_base_name(section: str) -> str:
+    """Return the heading as it is printed inside the chunk text.
+
+    The chunker records "Lines 32a Through 32f (Part 1)" or
+    "References (Part 4) + Combined" on the chunk, but writes the plain heading
+    into the text. Peeling the suffixes gives the exact string to match on.
+
+    :param section: Section title as stored on the chunk
+    :returns: The heading without the chunker's suffixes
+    """
+    name = (section or "").strip()
+    previous = None
+    while name and name != previous:
+        previous = name
+        name = _SECTION_SUFFIX_RE.sub("", name).strip()
+    return name
+
+
+def strip_chunk_header(text: str, title: str = "", abstract: str = "", section: str = "") -> str:
     """Drop the document header the chunker prepends to every chunk.
 
     Each chunk is indexed as ``<title>\n\nAbstract: <abstract>\n\nSection: …``
@@ -39,12 +62,13 @@ def strip_chunk_header(text: str, title: str = "", abstract: str = "") -> str:
     half of the snippet before the passage even started.
 
     Only exact prefixes are removed, so nothing is guessed. A split section has
-    its newlines collapsed by word-based chunking, and in that case the
-    ``Section:`` marker is left alone rather than risk cutting into the body.
+    its newlines collapsed by word-based chunking; there the heading is matched
+    literally against ``section`` instead, and left alone if it does not match.
 
     :param text: Raw chunk text
     :param title: Document title stored on the chunk
     :param abstract: Document abstract stored on the chunk
+    :param section: Section title stored on the chunk, used to match the heading
     :returns: The passage, without the repeated document header
     """
     body = text or ""
@@ -54,11 +78,17 @@ def strip_chunk_header(text: str, title: str = "", abstract: str = "") -> str:
         if body.startswith(header):
             body = body[len(header) :]
 
-    # "Section: <name>\n\n" only when that boundary really is there
     if body.startswith("Section: "):
         boundary = body.find("\n\n")
         if 0 < boundary <= 200:
+            # Whole-section chunk: the blank line still marks where the body starts
             body = body[boundary + 2 :]
+        else:
+            # Split section: newlines are gone, so match the heading literally
+            base = section_base_name(section)
+            prefix = f"Section: {base}"
+            if base and body.startswith(prefix):
+                body = body[len(prefix) :]
 
     return body.strip()
 
@@ -124,6 +154,7 @@ class Citation(BaseModel):
                 hit.get("chunk_text") or hit.get("snippet") or "",
                 title=hit.get("title") or "",
                 abstract=hit.get("abstract") or "",
+                section=read_section(hit),
             ),
             pdf_url=hit.get("pdf_url") or "",
             score=float(hit.get("score") or 0.0),

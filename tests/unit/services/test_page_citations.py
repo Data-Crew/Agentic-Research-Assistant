@@ -17,6 +17,7 @@ from src.schemas.api.citation import (
     citations_from_dicts,
     citations_from_hits,
     read_section,
+    section_base_name,
     strip_chunk_header,
     truncate_snippet,
 )
@@ -510,3 +511,77 @@ class TestSnippetShowsThePassage:
 
         assert stripped.startswith("palabra")
         assert verbatim.startswith(self.TITLE)
+
+
+class TestSplitSectionHeading:
+    """A split section collapses its newlines, so match the heading literally."""
+
+    TITLE = "Schedule F (Form 1040), Profit or Loss From Farming"
+    ABSTRACT = "For the latest information, go to the IRS site."
+    BODY = "Include all ordinary and necessary farm expenses not deducted elsewhere."
+
+    def collapsed(self, heading="Lines 32a Through 32f"):
+        """What word-based chunking leaves: no newlines around the heading."""
+        return f"{self.TITLE}\n\nAbstract: {self.ABSTRACT}\n\nSection: {heading} {self.BODY}"
+
+    @pytest.mark.parametrize(
+        "stored,expected",
+        [
+            ("Lines 32a Through 32f (Part 1)", "Lines 32a Through 32f"),
+            ("References (Part 4) + Combined", "References"),
+            ("Limitations + Combined", "Limitations"),
+            ("Line 29 (Part 12)", "Line 29"),
+            # a genuinely combined heading is not bookkeeping: leave it alone
+            ("CCS Concepts + Keywords", "CCS Concepts + Keywords"),
+            ("What's New", "What's New"),
+            ("", ""),
+        ],
+    )
+    def test_base_name(self, stored, expected):
+        assert section_base_name(stored) == expected
+
+    def test_heading_is_removed_from_a_split_chunk(self):
+        out = strip_chunk_header(
+            self.collapsed(),
+            title=self.TITLE,
+            abstract=self.ABSTRACT,
+            section="Lines 32a Through 32f (Part 1)",
+        )
+
+        assert out == self.BODY
+        assert not out.startswith("Section:")
+
+    def test_heading_is_kept_when_it_does_not_match(self):
+        """Never cut on a guess: a mismatch leaves the text as it was."""
+        out = strip_chunk_header(
+            self.collapsed(),
+            title=self.TITLE,
+            abstract=self.ABSTRACT,
+            section="Some Other Heading",
+        )
+
+        assert out.startswith("Section: Lines 32a Through 32f")
+        assert self.BODY in out
+
+    def test_without_a_section_the_body_is_preserved(self):
+        out = strip_chunk_header(self.collapsed(), title=self.TITLE, abstract=self.ABSTRACT, section="")
+
+        assert self.BODY in out
+
+    def test_citation_snippet_starts_at_the_passage(self):
+        c = Citation.from_hit(
+            {
+                "arxiv_id": "irs:i1040sf-2025",
+                "title": self.TITLE,
+                "abstract": self.ABSTRACT,
+                "section_title": "Lines 32a Through 32f (Part 1)",
+                "page_start": 8,
+                "page_end": 9,
+                "chunk_text": self.collapsed(),
+                "score": 1.0,
+            }
+        )
+
+        assert c.snippet == self.BODY
+        # the section field keeps "(Part 1)": that part is informative
+        assert c.section == "Lines 32a Through 32f (Part 1)"
