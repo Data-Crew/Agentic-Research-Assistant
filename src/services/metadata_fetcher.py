@@ -327,8 +327,10 @@ class MetadataFetcher:
         try:
             pdf_content = parsed_paper.pdf_content
 
-            # Serialize sections
-            sections = [{"title": section.title, "content": section.content} for section in pdf_content.sections]
+            # Serialize sections. model_dump() keeps page_start / page_end /
+            # blocks: hand-picking fields here silently dropped the page
+            # provenance between the parser and the chunker.
+            sections = [section.model_dump() for section in pdf_content.sections]
 
             # Serialize references
             references = list(pdf_content.references)  #

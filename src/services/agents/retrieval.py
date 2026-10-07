@@ -74,6 +74,7 @@ async def search_papers_as_documents(
             metadata={
                 "arxiv_id": arxiv_id,
                 "title": title,
+                "abstract": hit.get("abstract", ""),
                 "authors": hit.get("authors", ""),
                 "score": hit.get("score", 0.0),
                 "source": source_url,

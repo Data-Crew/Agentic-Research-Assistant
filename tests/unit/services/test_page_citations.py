@@ -5,6 +5,8 @@ version actually exposes (``prov`` is a list of items carrying a 1-based
 ``page_no``), which is what the parser reads.
 """
 
+import json
+import pathlib
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -15,6 +17,7 @@ from src.schemas.api.citation import (
     citations_from_dicts,
     citations_from_hits,
     read_section,
+    strip_chunk_header,
     truncate_snippet,
 )
 from src.schemas.indexing.models import ChunkMetadata
@@ -383,3 +386,127 @@ class TestEnsurePageMapping:
 
         assert client._ensure_page_mapping() is False
         client.client.indices.put_mapping.assert_not_called()
+
+
+class TestSectionsSurvivePersistence:
+    """The persist step between parser and chunker must not drop page fields.
+
+    Both ingest paths used to rebuild section dicts with only title/content,
+    so pages reached Postgres as nothing and the chunker had none to read.
+    """
+
+    def persisted_section(self):
+        return PaperSection(
+            title="Who Qualifies",
+            content="You must meet the rules.",
+            page_start=7,
+            page_end=8,
+            blocks=[SectionBlock(word_count=5, page_start=7, page_end=8)],
+        )
+
+    def test_model_dump_keeps_page_fields(self):
+        dumped = self.persisted_section().model_dump()
+
+        assert dumped["page_start"] == 7
+        assert dumped["page_end"] == 8
+        assert dumped["blocks"][0]["page_start"] == 7
+
+    def test_local_ingest_serializes_full_sections(self):
+        """tools/ingest_local.py must not hand-pick section fields."""
+        source = (pathlib.Path(__file__).parents[3] / "tools" / "ingest_local.py").read_text()
+
+        assert '"sections": [s.model_dump() for s in pdf_content.sections]' in source
+        assert '{"title": s.title, "content": s.content}' not in source
+
+    def test_arxiv_ingest_serializes_full_sections(self):
+        """src/services/metadata_fetcher.py must not hand-pick section fields."""
+        source = (pathlib.Path(__file__).parents[3] / "src" / "services" / "metadata_fetcher.py").read_text()
+
+        assert "sections = [section.model_dump() for section in pdf_content.sections]" in source
+        assert '{"title": section.title, "content": section.content}' not in source
+
+    def test_round_trip_parser_to_chunker_keeps_pages(self):
+        """The full hop: parsed section -> persisted dict -> chunk with pages."""
+        section = PaperSection(
+            title="Figuring the Credit",
+            content=" ".join(["word"] * 300),
+            page_start=19,
+            page_end=20,
+            blocks=[SectionBlock(word_count=300, page_start=19, page_end=20)],
+        )
+        persisted = json.dumps([section.model_dump()])  # exactly what the DB stores
+
+        chunks = TextChunker().chunk_paper(
+            title="Pub 596", abstract="Abstract.", full_text="x", arxiv_id="irs:p596", paper_id="1", sections=persisted
+        )
+
+        assert chunks
+        assert chunks[0].metadata.page_start == 19
+        assert chunks[0].metadata.page_end == 20
+
+
+class TestSnippetShowsThePassage:
+    """The chunker's document header must not eat the snippet.
+
+    Chunks are indexed as "<title>\\n\\nAbstract: <abstract>\\n\\nSection: …" so the
+    passage carries context into the embedding. Returned verbatim, that header
+    was 50% of every snippet and identical across all citations.
+    """
+
+    TITLE = "Schedule F (Form 1040), Profit or Loss From Farming"
+    ABSTRACT = "For the latest information, go to the IRS site."
+    BODY = "Real estate and personal property taxes on farm business assets are deductible."
+
+    def chunk_text(self, section="Line 29", joiner="\n\n"):
+        return f"{self.TITLE}\n\nAbstract: {self.ABSTRACT}\n\nSection: {section}{joiner}{self.BODY}"
+
+    def test_header_is_removed(self):
+        out = strip_chunk_header(self.chunk_text(), title=self.TITLE, abstract=self.ABSTRACT)
+
+        assert out == self.BODY
+        assert "Abstract:" not in out
+
+    def test_citation_snippet_starts_at_the_passage(self):
+        c = Citation.from_hit(
+            {
+                "arxiv_id": "irs:i1040sf-2025",
+                "title": self.TITLE,
+                "abstract": self.ABSTRACT,
+                "section_title": "Line 29",
+                "page_start": 8,
+                "page_end": 8,
+                "chunk_text": self.chunk_text(),
+                "score": 1.0,
+            }
+        )
+
+        assert c.snippet == self.BODY
+        assert self.TITLE not in c.snippet
+
+    def test_split_section_keeps_its_body_intact(self):
+        """Word-based splitting collapses the newlines; do not cut blindly."""
+        collapsed = self.chunk_text(section="Lines 32a Through 32f", joiner=" ")
+
+        out = strip_chunk_header(collapsed, title=self.TITLE, abstract=self.ABSTRACT)
+
+        # header gone, but the body survives even though the marker ran together
+        assert self.ABSTRACT not in out
+        assert self.BODY in out
+
+    def test_text_without_a_header_is_untouched(self):
+        assert strip_chunk_header(self.BODY, title=self.TITLE, abstract=self.ABSTRACT) == self.BODY
+
+    def test_missing_title_or_abstract_is_safe(self):
+        text = self.chunk_text()
+
+        assert strip_chunk_header(text, title="", abstract="") == text.strip()
+
+    def test_more_of_the_passage_now_fits(self):
+        long_body = "palabra " * 200
+        text = f"{self.TITLE}\n\nAbstract: {self.ABSTRACT}\n\nSection: X\n\n{long_body}"
+
+        stripped = truncate_snippet(strip_chunk_header(text, self.TITLE, self.ABSTRACT))
+        verbatim = truncate_snippet(text)
+
+        assert stripped.startswith("palabra")
+        assert verbatim.startswith(self.TITLE)

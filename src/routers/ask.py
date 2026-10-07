@@ -84,6 +84,7 @@ async def _prepare_chunks_and_sources(
                     "arxiv_id": arxiv_id,
                     "chunk_text": hit.get("chunk_text", hit.get("abstract", "")),
                     "title": title,
+                    "abstract": hit.get("abstract", ""),
                     "pdf_url": pdf_url,
                     "section_title": read_section(hit),
                     "page_start": hit.get("page_start"),

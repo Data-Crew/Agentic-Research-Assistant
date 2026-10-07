@@ -426,7 +426,9 @@ async def parse_and_index(
             "authors": None,
             "abstract": None,
             "raw_text": pdf_content.raw_text,
-            "sections": [{"title": s.title, "content": s.content} for s in pdf_content.sections],
+            # model_dump() keeps page_start / page_end / blocks: hand-picking
+            # fields here silently dropped the page provenance before.
+            "sections": [s.model_dump() for s in pdf_content.sections],
             "references": pdf_content.references or [],
             "parser_used": pdf_content.parser_used.value if pdf_content.parser_used else None,
             "parser_metadata": pdf_content.metadata or {},

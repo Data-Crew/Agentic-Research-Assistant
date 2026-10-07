@@ -29,6 +29,40 @@ def read_section(hit: Dict[str, Any]) -> str:
     return (hit.get("section_title") or hit.get("section_name") or hit.get("section") or "").strip()
 
 
+def strip_chunk_header(text: str, title: str = "", abstract: str = "") -> str:
+    """Drop the document header the chunker prepends to every chunk.
+
+    Each chunk is indexed as ``<title>\n\nAbstract: <abstract>\n\nSection: …``
+    so that the passage carries document context into the embedding. That is
+    right for retrieval and wrong for a citation snippet: the title is already
+    a field, the abstract is identical on every citation, and together they ate
+    half of the snippet before the passage even started.
+
+    Only exact prefixes are removed, so nothing is guessed. A split section has
+    its newlines collapsed by word-based chunking, and in that case the
+    ``Section:`` marker is left alone rather than risk cutting into the body.
+
+    :param text: Raw chunk text
+    :param title: Document title stored on the chunk
+    :param abstract: Document abstract stored on the chunk
+    :returns: The passage, without the repeated document header
+    """
+    body = text or ""
+
+    if title and abstract:
+        header = f"{title}\n\nAbstract: {abstract}\n\n"
+        if body.startswith(header):
+            body = body[len(header) :]
+
+    # "Section: <name>\n\n" only when that boundary really is there
+    if body.startswith("Section: "):
+        boundary = body.find("\n\n")
+        if 0 < boundary <= 200:
+            body = body[boundary + 2 :]
+
+    return body.strip()
+
+
 def truncate_snippet(text: str, limit: int = SNIPPET_MAX_CHARS) -> str:
     """Shorten chunk text for display, on a word boundary when possible."""
     text = (text or "").strip()
@@ -86,7 +120,11 @@ class Citation(BaseModel):
             section=read_section(hit),
             page_start=page_start,
             page_end=page_end,
-            snippet=hit.get("chunk_text") or hit.get("snippet") or "",
+            snippet=strip_chunk_header(
+                hit.get("chunk_text") or hit.get("snippet") or "",
+                title=hit.get("title") or "",
+                abstract=hit.get("abstract") or "",
+            ),
             pdf_url=hit.get("pdf_url") or "",
             score=float(hit.get("score") or 0.0),
         )
