@@ -34,7 +34,8 @@ DGX__API_URL=https://coder.skymantics.net/v1   # OpenAI-compatible base URL, end
 DGX__API_KEY=<bearer token>                    # required for generation
 DGX__MODEL=Qwen/Qwen3-Coder-Next-FP8           # model id the DGX serves
 DGX__TIMEOUT=300
-DGX__MAX_TOKENS=2048
+DGX__MAX_TOKENS=8192
+DGX__REASONING_EFFORT=low                      # low | medium | high; blank = model default
 ```
 
 **Note the double underscore.** `DGX__*` is a nested settings section, like
@@ -174,6 +175,15 @@ outage:
 | `502` — "Cannot connect to DGX endpoint …" | host unreachable (DNS, VPN, firewall) | check the URL and your network path |
 | `502` — "… status 401: Unauthorized" | token missing or wrong | fix `DGX__API_KEY` |
 | `502` — "… timed out" | request exceeded `DGX__TIMEOUT` | raise it, or lower `DGX__MAX_TOKENS` |
+| `502` — "… without writing any text" | a reasoning model spent all of `DGX__MAX_TOKENS` reasoning | raise it, or lower `DGX__REASONING_EFFORT` |
+
+Every DGX call streams, even when the API returns one complete answer. The endpoint
+sits behind a Cloudflare proxy that answers `524` when it receives no bytes for 120
+seconds, and a reasoning model can think for longer than that before writing.
+`DGX__TIMEOUT` cannot extend that limit.
+
+`/ask-agentic` reports these failures the same way as `/ask`. A guardrail score of
+exactly 50 means the model returned output the node could not use, not an outage.
 
 `/stream` has already sent its response headers by the time generation starts, so a
 failure there arrives as an SSE `{"error": "..."}` event with the same message rather

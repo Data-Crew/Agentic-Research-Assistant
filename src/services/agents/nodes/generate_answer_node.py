@@ -4,6 +4,8 @@ from typing import Dict, List
 
 from langchain_core.messages import AIMessage
 from langgraph.runtime import Runtime
+from src.exceptions import LLMException
+from src.services.llm.base import raise_if_backend_failure
 
 from ..context import Context
 from ..prompts import build_generate_answer_prompt
@@ -92,6 +94,11 @@ async def ainvoke_generate_answer_step(
 
         # Extract content from response
         answer = response.content if hasattr(response, 'content') else str(response)
+        if not answer or not str(answer).strip():
+            raise LLMException(
+                "The model finished without writing any text. A reasoning model can "
+                "spend its whole token budget on reasoning."
+            )
         logger.info(f"Generated answer of length: {len(answer)} characters")
 
         # Update span with successful result
@@ -110,6 +117,8 @@ async def ainvoke_generate_answer_step(
             )
 
     except Exception as e:
+        # An outage must not come back as a successful answer with an apology
+        raise_if_backend_failure(e, f"{runtime.context.llm_backend.value}/{runtime.context.model_name}")
         logger.error(f"LLM answer generation failed: {e}, falling back to error message")
 
         # Fallback to error message if LLM fails

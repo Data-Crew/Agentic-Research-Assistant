@@ -1,5 +1,7 @@
 """Unit tests for the DGX client's request/response shaping. No network."""
 
+import json
+
 import pytest
 from pydantic import BaseModel
 from src.config import DGXSettings, Settings
@@ -50,7 +52,7 @@ class TestChatPayload:
         assert payload["messages"] == [{"role": "user", "content": "hello"}]
         assert payload["temperature"] == 0.3
         assert payload["stream"] is False
-        assert payload["max_tokens"] == 2048
+        assert payload["max_tokens"] == client.max_tokens
 
     def test_falls_back_to_the_configured_model(self, client):
         payload = client._chat_payload(model="", prompt="hi", stream=False, temperature=0.0)
@@ -164,3 +166,84 @@ class TestLangChainBinding:
         # json_schema is the default: vLLM supports it without tool-call flags.
         assert client.structured_output_method == "json_schema"
         assert client.get_structured_model(model=DGX_MODEL, schema=DGXProbe) is not None
+
+
+def sse(delta=None, finish=None, **extra):
+    """One SSE line of a chat completion stream."""
+    choices = [{"delta": delta or {}, "finish_reason": finish}]
+    return "data: " + json.dumps({"choices": choices, **extra})
+
+
+def stream_of(client, lines):
+    """Replace the network with a fixed list of SSE lines."""
+
+    async def fake(payload):
+        client.sent = payload
+        for line in lines:
+            yield line
+
+    client._stream_lines = fake
+
+
+REASONING_ONLY = [sse({"reasoning": "thinking..."}), sse({"reasoning": "more"}, finish="length"), "data: [DONE]"]
+
+
+class TestReasoningModels:
+    """The proxy drops silent requests, and reasoning can use the whole budget."""
+
+    async def test_generate_streams_and_collects_the_text(self, client):
+        stream_of(
+            client,
+            [
+                sse({"reasoning": "thinking..."}),
+                sse({"content": "Hello "}),
+                sse({"content": "world"}, finish="stop"),
+                'data: {"choices": [], "model": "m", "usage": {"prompt_tokens": 1, "completion_tokens": 2}}',
+                "data: [DONE]",
+            ],
+        )
+
+        out = await client.generate(model="m", prompt="p")
+
+        assert client.sent["stream"] is True
+        assert out["response"] == "Hello world"
+        assert out["usage_metadata"]["total_tokens"] == 3
+
+    async def test_generate_rejects_a_reasoning_only_response(self, client):
+        stream_of(client, REASONING_ONLY)
+
+        with pytest.raises(DGXException, match="without writing any text"):
+            await client.generate(model="m", prompt="p")
+
+    async def test_stream_rejects_a_reasoning_only_response(self, client):
+        stream_of(client, REASONING_ONLY)
+
+        with pytest.raises(DGXException, match="without writing any text"):
+            async for _ in client.generate_stream(model="m", prompt="p"):
+                pass
+
+    async def test_stream_still_yields_text(self, client):
+        stream_of(client, [sse({"reasoning": "r"}), sse({"content": "ok"}), sse({}, finish="stop")])
+
+        chunks = [c async for c in client.generate_stream(model="m", prompt="p")]
+
+        assert "".join(c["response"] for c in chunks) == "ok"
+        assert chunks[-1]["done"] is True
+
+    def test_reasoning_effort_reaches_both_paths(self):
+        settings = Settings(dgx=DGXSettings(api_url="https://dgx.example.net/v1", model="m", reasoning_effort="low"))
+        client = DGXClient(settings)
+
+        payload = client._chat_payload(model="m", prompt="p", stream=True, temperature=0.0)
+        llm = client.get_langchain_model(model="m")
+
+        assert payload["reasoning_effort"] == "low"
+        assert llm.reasoning_effort == "low"
+        assert llm.streaming is True
+
+    def test_blank_reasoning_effort_is_not_sent(self):
+        settings = Settings(dgx=DGXSettings(api_url="https://dgx.example.net/v1", model="m", reasoning_effort=""))
+
+        payload = DGXClient(settings)._chat_payload(model="m", prompt="p", stream=True, temperature=0.0)
+
+        assert "reasoning_effort" not in payload

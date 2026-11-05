@@ -202,7 +202,11 @@ class DGXSettings(BaseConfigSettings):
     # Model id served by the DGX, e.g. Qwen/Qwen3-Coder-Next-FP8
     model: str = ""
     timeout: int = 300
-    max_tokens: int = 2048
+    # Reasoning models spend this budget on reasoning before writing any text.
+    max_tokens: int = 8192
+    # Sent as reasoning_effort. Long reasoning is slow enough to hit a proxy
+    # timeout, so keep it low; leave blank to use the model's own default.
+    reasoning_effort: Optional[Literal["low", "medium", "high"]] = "low"
     # Context window, sent as options.num_ctx. Ollama-on-DGX honours it; vLLM
     # ignores it. Leave unset to use whatever the endpoint defaults to.
     num_ctx: Optional[int] = None
@@ -220,10 +224,10 @@ class DGXSettings(BaseConfigSettings):
     def strip_trailing_slash(cls, v: str) -> str:
         return v.strip().rstrip("/")
 
-    @field_validator("num_ctx", mode="before")
+    @field_validator("num_ctx", "reasoning_effort", mode="before")
     @classmethod
-    def blank_num_ctx_is_unset(cls, v):
-        """Treat ``DGX__NUM_CTX=`` as unset rather than an unparsable int."""
+    def blank_is_unset(cls, v):
+        """Treat a blank variable such as ``DGX__NUM_CTX=`` as unset."""
         if isinstance(v, str) and not v.strip():
             return None
         return v

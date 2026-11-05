@@ -23,6 +23,11 @@ class DGXClient:
     legacy Ollama-on-DGX stack -- only the model id differs.
     """
 
+    NO_TEXT_ERROR = (
+        "The model finished without writing any text. A reasoning model can spend "
+        "all of DGX__MAX_TOKENS on reasoning: raise it or lower DGX__REASONING_EFFORT."
+    )
+
     def __init__(self, settings: Settings):
         """Initialize the DGX client from settings.
 
@@ -37,6 +42,7 @@ class DGXClient:
         self.api_key = dgx.api_key.strip()
         self.default_model = dgx.model.strip()
         self.max_tokens = dgx.max_tokens
+        self.reasoning_effort = dgx.reasoning_effort
         self.num_ctx = dgx.num_ctx
         self.structured_output_method = dgx.structured_output_method
         self.timeout = httpx.Timeout(float(dgx.timeout))
@@ -71,6 +77,9 @@ class DGXClient:
             timeout=self.timeout.read,
             max_tokens=self.max_tokens,
             max_retries=0,
+            reasoning_effort=self.reasoning_effort,
+            # See _stream_lines: the proxy drops a request that stays silent.
+            streaming=True,
         )
 
     def get_structured_model(self, model: str, schema: Any, temperature: float = 0.0):
@@ -142,6 +151,8 @@ class DGXClient:
         }
         if response_format:
             payload["response_format"] = response_format
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
         if self.num_ctx:
             # Ollama-on-DGX reads the context window from here; vLLM ignores it.
             payload["options"] = {"num_ctx": self.num_ctx}
@@ -193,50 +204,36 @@ class DGXClient:
         payload = self._chat_payload(
             model=model,
             prompt=prompt,
-            stream=False,
+            stream=True,
             temperature=temperature,
             response_format=response_format,
+            stream_options={"include_usage": True},
             **kwargs,
         )
 
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                logger.info(f"Sending request to DGX: model={payload['model']}, endpoint={self.base_url}")
-                response = await client.post(
-                    f"{self.base_url}/chat/completions",
-                    json=payload,
-                    headers=self.headers,
-                )
+        logger.info(f"Sending request to DGX: model={payload['model']}, endpoint={self.base_url}")
+        text = ""
+        result: Dict[str, Any] = {}
+        async for line in self._stream_lines(payload):
+            chunk = self._parse_sse_line(line)
+            if chunk:
+                text += chunk["response"]
+            event = self._sse_event(line)
+            if isinstance(event, dict) and event.get("usage"):
+                result = event
 
-                if response.status_code != 200:
-                    raise DGXException(
-                        f"DGX generation failed with status {response.status_code}: {response.text[:500]}"
-                    )
+        if not text.strip():
+            raise DGXException(self.NO_TEXT_ERROR)
 
-                result = response.json()
-                choices = result.get("choices") or []
-                if not choices:
-                    raise DGXException(f"DGX returned no choices: {json.dumps(result)[:500]}")
+        usage_metadata = self._usage_metadata(result)
+        logger.debug(f"Usage metadata: {usage_metadata}")
 
-                text = (choices[0].get("message") or {}).get("content") or ""
-                usage_metadata = self._usage_metadata(result)
-                logger.debug(f"Usage metadata: {usage_metadata}")
-
-                return {
-                    "response": text,
-                    "model": result.get("model", payload["model"]),
-                    "done": True,
-                    "usage_metadata": usage_metadata,
-                }
-
-        except httpx.ConnectError as e:
-            raise DGXConnectionError(f"Cannot connect to DGX endpoint {self.base_url}: {e}")
-        except httpx.TimeoutException as e:
-            raise DGXTimeoutError(f"DGX endpoint {self.base_url} timed out: {e}")
-        except DGXException:
-            raise
-        except Exception as e:
-            raise DGXException(f"Error generating with DGX: {e}")
+        return {
+            "response": text,
+            "model": result.get("model", payload["model"]),
+            "done": True,
+            "usage_metadata": usage_metadata,
+        }
 
     async def generate_stream(self, model: str, prompt: str, temperature: float = 0.7, **kwargs):
         """Stream text from the DGX, normalised to the Ollama chunk shape.
@@ -247,7 +244,7 @@ class DGXClient:
         :yields: ``{"response": str, "done": bool}`` chunks
         :raises DGXConnectionError: If the endpoint cannot be reached
         :raises DGXTimeoutError: If the endpoint times out
-        :raises DGXException: If streaming fails
+        :raises DGXException: If streaming fails or the model writes no text
         """
         payload = self._chat_payload(
             model=model,
@@ -257,10 +254,40 @@ class DGXClient:
             **kwargs,
         )
 
+        logger.info(f"Starting DGX streaming generation: model={payload['model']}")
+        has_text = False
+        async for line in self._stream_lines(payload):
+            chunk = self._parse_sse_line(line)
+            if chunk is None:
+                continue
+            has_text = has_text or bool(chunk["response"].strip())
+            if chunk["done"]:
+                if not has_text:
+                    raise DGXException(self.NO_TEXT_ERROR)
+                yield chunk
+                return
+            yield chunk
+
+        if not has_text:
+            raise DGXException(self.NO_TEXT_ERROR)
+        # Endpoint closed without an explicit [DONE] sentinel.
+        yield {"response": "", "done": True}
+
+    async def _stream_lines(self, payload: Dict[str, Any]):
+        """POST a streaming chat completion and yield its raw SSE lines.
+
+        Every call streams, even when the caller wants one complete answer: the
+        DGX sits behind a proxy that drops a request with no bytes for 120s, and
+        a reasoning model can think for longer than that before it writes.
+
+        :param payload: chat/completions body with ``stream`` enabled
+        :yields: Lines of the response body
+        :raises DGXConnectionError: If the endpoint cannot be reached
+        :raises DGXTimeoutError: If the endpoint times out
+        :raises DGXException: If the endpoint answers with an error
+        """
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
-                logger.info(f"Starting DGX streaming generation: model={payload['model']}")
-
                 async with client.stream(
                     "POST",
                     f"{self.base_url}/chat/completions",
@@ -270,18 +297,11 @@ class DGXClient:
                     if response.status_code != 200:
                         body = (await response.aread()).decode(errors="replace")
                         raise DGXException(
-                            f"DGX streaming failed with status {response.status_code}: {body[:500]}"
+                            f"DGX generation failed with status {response.status_code}: {body[:500]}"
                         )
 
                     async for line in response.aiter_lines():
-                        chunk = self._parse_sse_line(line)
-                        if chunk is not None:
-                            yield chunk
-                            if chunk.get("done"):
-                                return
-
-                    # Endpoint closed without an explicit [DONE] sentinel.
-                    yield {"response": "", "done": True}
+                        yield line
 
         except httpx.ConnectError as e:
             raise DGXConnectionError(f"Cannot connect to DGX endpoint {self.base_url}: {e}")
@@ -293,26 +313,33 @@ class DGXClient:
             raise DGXException(f"Error in DGX streaming generation: {e}")
 
     @staticmethod
+    def _sse_event(line: str) -> Any:
+        """Decode one SSE line: a dict, ``"[DONE]"``, or None if there is no event."""
+        if not line or not line.strip():
+            return None
+
+        data = line[len("data:"):].strip() if line.startswith("data:") else line.strip()
+        if not data or data == "[DONE]":
+            return data or None
+
+        try:
+            return json.loads(data)
+        except json.JSONDecodeError:
+            logger.warning(f"Failed to parse DGX streaming chunk: {line[:200]}")
+            return None
+
+    @staticmethod
     def _parse_sse_line(line: str) -> Optional[Dict[str, Any]]:
         """Turn one SSE line into an Ollama-shaped chunk.
 
         :param line: Raw line from the streaming response
         :returns: Chunk dict, or None for keep-alives and unparsable lines
         """
-        if not line or not line.strip():
+        parsed = DGXClient._sse_event(line)
+        if parsed is None:
             return None
-
-        data = line[len("data:"):].strip() if line.startswith("data:") else line.strip()
-        if not data:
-            return None
-        if data == "[DONE]":
+        if parsed == "[DONE]":
             return {"response": "", "done": True}
-
-        try:
-            parsed = json.loads(data)
-        except json.JSONDecodeError:
-            logger.warning(f"Failed to parse DGX streaming chunk: {line[:200]}")
-            return None
 
         choices = parsed.get("choices") or []
         if not choices:
