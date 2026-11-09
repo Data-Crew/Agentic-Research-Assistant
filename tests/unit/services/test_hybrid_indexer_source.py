@@ -28,12 +28,15 @@ async def test_index_paper_writes_source_on_the_chunk():
     chunker = MagicMock()
     chunker.chunk_paper.return_value = [chunk]
     embeddings = MagicMock()
+    embeddings.last_total_tokens = 10
     embeddings.embed_passages = AsyncMock(return_value=[[0.1, 0.2]])
     opensearch = MagicMock()
+    opensearch.get_chunk_ids = MagicMock(side_effect=[set(), {"1706.03762:0"}])
     opensearch.bulk_index_chunks.return_value = {"success": 1, "failed": 0}
+    opensearch.delete_chunks_not_in.return_value = 0
 
     service = HybridIndexingService(chunker, embeddings, opensearch)
-    await service.index_paper(
+    stats = await service.index_paper(
         {
             "id": "1",
             "arxiv_id": "1706.03762",
@@ -48,6 +51,8 @@ async def test_index_paper_writes_source_on_the_chunk():
         }
     )
 
+    assert stats["status"] == "success"
     chunk_data = opensearch.bulk_index_chunks.call_args.args[0][0]["chunk_data"]
     assert chunk_data["source"] == "arxiv"
     assert chunk_data["pdf_url"] == "https://arxiv.org/pdf/1706.03762.pdf"
+    assert chunk_data["chunk_id"] == "1706.03762:0"

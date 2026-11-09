@@ -5,6 +5,7 @@ import importlib.util
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -60,25 +61,19 @@ def test_validate_args_refuses_missing_domains():
 
 
 def test_validate_args_refuses_operational_lookalike_under_scientific():
-    args = argparse.Namespace(
-        profile="scientific", domains=["irs-2025"], pdf=["x.pdf"], dir=[], doc_id=None
-    )
+    args = argparse.Namespace(profile="scientific", domains=["irs-2025"], pdf=["x.pdf"], dir=[], doc_id=None)
     with pytest.raises(SystemExit):
         ingest_local.validate_args(args)
 
 
 def test_validate_args_refuses_scientific_domain_under_operational():
-    args = argparse.Namespace(
-        profile="operational", domains=["synthetic-population"], pdf=["x.pdf"], dir=[], doc_id=None
-    )
+    args = argparse.Namespace(profile="operational", domains=["synthetic-population"], pdf=["x.pdf"], dir=[], doc_id=None)
     with pytest.raises(SystemExit):
         ingest_local.validate_args(args)
 
 
 def test_validate_args_allows_valid_scientific():
-    args = argparse.Namespace(
-        profile="scientific", domains=["synthetic-population"], pdf=["x.pdf"], dir=[], doc_id=None
-    )
+    args = argparse.Namespace(profile="scientific", domains=["synthetic-population"], pdf=["x.pdf"], dir=[], doc_id=None)
     ingest_local.validate_args(args)  # does not raise
 
 
@@ -114,3 +109,94 @@ def test_collect_files_pdf_arg_deduplicates(tmp_path):
     rows = ingest_local.collect_files(args)
     selected = [p for p, reason in rows if not reason]
     assert len(selected) == 1
+
+
+# --- index status from the read-back state (D-003, D-006) -------------------
+
+
+def test_index_result_status_maps_only_success_to_indexed():
+    assert ingest_local.index_result_status("success") == "indexed"
+    assert ingest_local.index_result_status("mixed_chunks") == "chunks_mixtos"
+    for state in ("failed_no_write", "failed", "empty", None):
+        assert ingest_local.index_result_status(state) == "index_failed"
+
+
+def test_failing_results_flags_non_success_statuses():
+    results = [
+        {"status": "indexed"},
+        {"status": "chunks_mixtos"},
+        {"status": "stored_only"},
+        {"status": "index_failed"},
+        {"status": "parse_error"},
+    ]
+    assert [r["status"] for r in ingest_local.failing_results(results)] == ["chunks_mixtos", "index_failed"]
+
+
+def _ingest_args(**overrides):
+    base = dict(
+        title=None,
+        authors=None,
+        abstract=None,
+        published_date=None,
+        max_pages=None,
+        skip_index=False,
+    )
+    base.update(overrides)
+    return SimpleNamespace(**base)
+
+
+def _mock_storage(monkeypatch):
+    stored = SimpleNamespace(id="abc-123", domains=["synthetic-population", "doc"])
+    repo = MagicMock()
+    repo.upsert.return_value = stored
+    database = MagicMock()
+    database.get_session.return_value.__enter__.return_value = MagicMock()
+    monkeypatch.setattr(ingest_local, "make_database", lambda: database)
+    monkeypatch.setattr(ingest_local, "PaperRepository", lambda session: repo)
+    return repo
+
+
+@pytest.mark.asyncio
+async def test_skip_index_returns_doc_path_not_pdf_path(tmp_path, monkeypatch):
+    """Regression: the --skip-index branch referenced an undefined pdf_path."""
+    md = tmp_path / "doc.md"
+    md.write_text("# Title\n\nSome substantial content for the parser.\n")
+    _mock_storage(monkeypatch)
+
+    result = await ingest_local.parse_and_index(md, "doc", "scientific", ["synthetic-population"], _ingest_args(skip_index=True))
+
+    assert result["status"] == "stored_only"
+    assert result["path"] == str(md)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "state,expected_status",
+    [
+        ("success", "indexed"),
+        ("mixed_chunks", "chunks_mixtos"),
+        ("failed_no_write", "index_failed"),
+        ("failed", "index_failed"),
+        ("empty", "index_failed"),
+    ],
+)
+async def test_indexed_status_comes_from_read_back_state(tmp_path, monkeypatch, state, expected_status):
+    md = tmp_path / "doc.md"
+    md.write_text("# Title\n\nSome substantial content for the parser.\n")
+    _mock_storage(monkeypatch)
+    monkeypatch.setattr(ingest_local, "make_opensearch_client", lambda: MagicMock())
+
+    indexing_service = MagicMock()
+    indexing_service.index_papers_batch = AsyncMock(
+        return_value={
+            "statuses": [state],
+            "total_chunks_indexed": 3 if state == "success" else 0,
+            "total_errors": 0 if state == "success" else 1,
+        }
+    )
+    monkeypatch.setattr(ingest_local, "make_hybrid_indexing_service", lambda: indexing_service)
+
+    result = await ingest_local.parse_and_index(md, "doc", "scientific", ["synthetic-population"], _ingest_args(skip_index=False))
+
+    assert result["status"] == expected_status
+    assert result["index_state"] == state

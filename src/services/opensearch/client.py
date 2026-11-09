@@ -1,7 +1,7 @@
 """Unified OpenSearch client supporting both simple BM25 and hybrid search."""
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from opensearchpy import OpenSearch
 from src.config import Settings
@@ -467,6 +467,9 @@ class OpenSearchClient:
     def bulk_index_chunks(self, chunks: List[Dict[str, Any]]) -> Dict[str, int]:
         """Bulk index multiple chunks with embeddings.
 
+        Each chunk's ``chunk_data["chunk_id"]`` becomes the document ``_id``
+        (stable ``{arxiv_id}:{chunk_index}`` ids, D-003) and stays in ``_source``.
+
         :param chunks: List of dicts with 'chunk_data' and 'embedding'
         :returns: Statistics
         """
@@ -478,7 +481,7 @@ class OpenSearchClient:
                 chunk_data = chunk["chunk_data"].copy()
                 chunk_data["embedding"] = chunk["embedding"]
 
-                action = {"_index": self.index_name, "_source": chunk_data}
+                action = {"_index": self.index_name, "_id": chunk_data["chunk_id"], "_source": chunk_data}
                 actions.append(action)
 
             success, failed = helpers.bulk(self.client, actions, refresh=True)
@@ -488,6 +491,64 @@ class OpenSearchClient:
 
         except Exception as e:
             logger.error(f"Bulk chunk indexing error: {e}")
+            raise
+
+    def get_chunk_ids(self, arxiv_id: str) -> Optional[Set[str]]:
+        """List the current ``_id`` values of a paper's chunk documents.
+
+        Reads only ids (``_source`` is disabled, so no embedding is fetched).
+        Returns ``None`` when the query fails so callers can tell "read failed"
+        apart from "no chunks" (D-006: state is read, not inferred).
+
+        :param arxiv_id: ArXiv ID of the paper
+        :returns: Set of document ids, or None on error
+        """
+        from opensearchpy import helpers
+
+        try:
+            ids = set()
+            for hit in helpers.scan(
+                self.client,
+                index=self.index_name,
+                query={"query": {"term": {"arxiv_id": arxiv_id}}, "_source": False},
+            ):
+                ids.add(hit["_id"])
+            return ids
+        except Exception as e:
+            logger.error(f"Error listing chunk ids for paper {arxiv_id}: {e}")
+            return None
+
+    def delete_chunks_not_in(self, arxiv_id: str, keep_ids) -> int:
+        """Delete a paper's chunks whose ``_id`` is not in ``keep_ids``.
+
+        Removes old random-id documents and stale ``chunk_index >= n`` ids
+        after a complete bulk write. Unlike ``delete_paper_chunks`` this never
+        touches the ids being kept.
+
+        :param arxiv_id: ArXiv ID of the paper
+        :param keep_ids: Iterable of ``_id`` values to preserve
+        :returns: Number of documents deleted
+        :raises: Re-raises OpenSearch errors so the caller can classify by read
+        """
+        try:
+            response = self.client.delete_by_query(
+                index=self.index_name,
+                body={
+                    "query": {
+                        "bool": {
+                            "must": [{"term": {"arxiv_id": arxiv_id}}],
+                            "must_not": [{"ids": {"values": list(keep_ids)}}],
+                        }
+                    }
+                },
+                refresh=True,
+            )
+
+            deleted = response.get("deleted", 0)
+            logger.info(f"Deleted {deleted} stale chunks for paper {arxiv_id}")
+            return deleted
+        except Exception as e:
+            logger.error(f"Error deleting stale chunks for paper {arxiv_id}: {e}")
             raise
 
     def delete_paper_chunks(self, arxiv_id: str) -> bool:
