@@ -92,8 +92,16 @@ of; if that cannot be narrowed, it inherits the section's range.
 > **Already-indexed chunks have no page.** The page fields were added to the
 > chunk mapping later, and `setup_indices` adds them to an existing index, but
 > it cannot backfill values. A document only gains `page_start` / `page_end`
-> when it is **re-ingested**. Until then its chunks are left out of `citations`
+> when its PDF is parsed again. Until then its chunks are left out of `citations`
 > (the answer itself is unaffected) and a warning naming the document is logged.
+> A question does not trigger that parse.
+>
+> arXiv papers (`source=arxiv`) in a domain are rebuilt with
+> [`backfill-pages.md`](./backfill-pages.md) (`tools/backfill_pages.py`, dry-run
+> unless `--no-dry-run`). From the host, point Postgres and OpenSearch at
+> `localhost` — `.env` uses the Docker hostnames `postgres` and `opensearch`.
+> Local uploads (`source=local`: IRS, FAA, `ye-2009-ipu`) are skipped there;
+> upload them again with `tools/ingest_local.py`.
 >
 > Operational PDFs also need `PDF_PARSER__MAX_PAGES` at **50 or more**: at the
 > old default of 30 a longer publication was skipped whole, so it had no chunks

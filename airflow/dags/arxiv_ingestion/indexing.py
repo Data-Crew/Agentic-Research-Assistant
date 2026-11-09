@@ -24,7 +24,9 @@ async def _index_papers_with_chunks(papers):
                 "abstract": paper.abstract,
                 "categories": paper.categories,
                 "domains": getattr(paper, "domains", None) or [],
+                "source": getattr(paper, "source", None) or "",
                 "published_date": paper.published_date,
+                "pdf_url": paper.pdf_url,
                 "raw_text": paper.raw_text,
                 "sections": paper.sections,
             }

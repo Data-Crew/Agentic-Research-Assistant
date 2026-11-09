@@ -373,6 +373,7 @@ def build_paper_dict(
         "domains": all_domains,
         "published_date": published_date,
         "pdf_url": pdf_path.resolve().as_uri(),
+        "source": "local",
         "raw_text": parsed.get("raw_text", ""),
         "sections": parsed.get("sections", []),
         "references": [],

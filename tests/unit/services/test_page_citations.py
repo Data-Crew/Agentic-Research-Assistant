@@ -388,6 +388,16 @@ class TestEnsurePageMapping:
         assert client._ensure_page_mapping() is False
         client.client.indices.put_mapping.assert_not_called()
 
+    def test_adds_source_when_absent_and_skips_when_present(self):
+        missing = self.client_with({"chunk_text": {"type": "text"}})
+        assert missing._ensure_source_mapping() is True
+        body = missing.client.indices.put_mapping.call_args.kwargs["body"]
+        assert body == {"properties": {"source": {"type": "keyword"}}}
+
+        present = self.client_with({"source": {"type": "keyword"}})
+        assert present._ensure_source_mapping() is False
+        present.client.indices.put_mapping.assert_not_called()
+
 
 class TestSectionsSurvivePersistence:
     """The persist step between parser and chunker must not drop page fields.

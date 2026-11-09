@@ -66,6 +66,7 @@ class OpenSearchClient:
         results["domains_mapping"] = self._ensure_domains_mapping()
         results["pdf_url_mapping"] = self._ensure_pdf_url_mapping()
         results["page_mapping"] = self._ensure_page_mapping()
+        results["source_mapping"] = self._ensure_source_mapping()
         results["rrf_pipeline"] = self._create_rrf_pipeline(force)
         return results
 
@@ -161,6 +162,25 @@ class OpenSearchClient:
             return True
         except Exception as e:
             logger.error(f"Error ensuring page mapping: {e}")
+            raise
+
+    def _ensure_source_mapping(self) -> bool:
+        """Add the source keyword field to an existing index (idempotent)."""
+        try:
+            if not self.client.indices.exists(index=self.index_name):
+                return False
+            mapping = self.client.indices.get_mapping(index=self.index_name)
+            properties = mapping.get(self.index_name, {}).get("mappings", {}).get("properties", {})
+            if "source" in properties:
+                return False
+            self.client.indices.put_mapping(
+                index=self.index_name,
+                body={"properties": {"source": {"type": "keyword"}}},
+            )
+            logger.info("Added source keyword mapping to %s", self.index_name)
+            return True
+        except Exception as e:
+            logger.error(f"Error ensuring source mapping: {e}")
             raise
 
     def _create_rrf_pipeline(self, force: bool = False) -> bool:

@@ -20,6 +20,8 @@ class Paper(Base):
     domains = Column(JSON, nullable=False, default=list)
     published_date = Column(DateTime, nullable=False)
     pdf_url = Column(String, nullable=False)
+    # "arxiv" when the DAG fetched the PDF; "local" when it was uploaded by hand.
+    source = Column(String, nullable=True)
 
     # Parsed PDF content (added for comprehensive storage)
     raw_text = Column(Text, nullable=True)

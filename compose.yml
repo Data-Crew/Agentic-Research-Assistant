@@ -174,7 +174,8 @@ services:
     volumes:
       - ./src:/app/src
       - ./tools:/app/tools
-    entrypoint: ["uv", "run", "python"]
+    # The runtime image has the project venv on PATH, not the uv binary.
+    entrypoint: ["python"]
     command: ["tools/ingest_local.py", "--help"]
     networks:
       - ara-network

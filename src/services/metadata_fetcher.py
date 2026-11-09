@@ -391,6 +391,7 @@ class MetadataFetcher:
                     "categories": paper.categories,
                     "published_date": published_date,
                     "pdf_url": paper.pdf_url,
+                    "source": "arxiv",
                 }
                 if domain_tags:
                     paper_data["domains"] = domain_tags

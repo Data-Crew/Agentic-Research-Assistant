@@ -1,16 +1,20 @@
 # Paper Curator — documentation index
 
 Start with [`paper-curator-guide.md`](./paper-curator-guide.md) (architecture +
-Swagger walkthrough). Specialized docs are grouped by topic:
+Swagger walkthrough). Agents and new sessions: read
+[`development/decision-log.md`](./development/decision-log.md) first for the
+current state and what must not be run. Specialized docs are grouped by topic:
 
 ```text
 docs/
 ├── paper-curator-guide.md          ← entry point (stays at root)
 ├── development/
+│   ├── decision-log.md             ← current state, decisions, incidents (read first)
 │   ├── uv-and-docker-compose.md    ← UV vs Docker Compose (host vs container)
 │   └── dgx-backend.md              ← generate on the DGX, or back on Ollama
 ├── hybrid-search/
 │   ├── concepts.md
+│   ├── backfill-pages.md          ← re-parse arXiv papers so citations have a page
 │   ├── example-queries.md
 │   └── opensearch-queries.md
 ├── linear-rag/                     ← POST /ask and /stream
@@ -37,7 +41,7 @@ docs/
 |---|---|---|---|
 || **Development (UV + Compose)** | [`development/uv-and-docker-compose.md`](./development/uv-and-docker-compose.md) | — |
 || **Generation backends (Ollama / DGX)** | [`development/dgx-backend.md`](./development/dgx-backend.md) | — |
-|| Hybrid search | [`hybrid-search/concepts.md`](./hybrid-search/concepts.md) | [`example-queries.md`](./hybrid-search/example-queries.md), [`opensearch-queries.md`](./hybrid-search/opensearch-queries.md) |
+|| Hybrid search | [`hybrid-search/concepts.md`](./hybrid-search/concepts.md) | [`example-queries.md`](./hybrid-search/example-queries.md), [`opensearch-queries.md`](./hybrid-search/opensearch-queries.md), [`backfill-pages.md`](./hybrid-search/backfill-pages.md) |
 || Linear RAG | [`linear-rag/concepts.md`](./linear-rag/concepts.md) | [`example-queries.md`](./linear-rag/example-queries.md) |
 || Agentic RAG | [`agentic-rag/concepts.md`](./agentic-rag/concepts.md) | [`example-queries.md`](./agentic-rag/example-queries.md), [`feedback-example-queries.md`](./agentic-rag/feedback-example-queries.md) |
 || Airflow DAG | [`airflow-dag/concepts.md`](./airflow-dag/concepts.md) (incl. niche on/off) | [`debugging.md`](./airflow-dag/debugging.md) |

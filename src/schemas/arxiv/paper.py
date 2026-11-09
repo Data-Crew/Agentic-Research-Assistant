@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -36,6 +36,10 @@ class PaperCreate(PaperBase):
         None,
         description="Corpus domain tags such as playbook ids (e.g. synthetic-population, cs-ai)",
     )
+    source: Optional[Literal["arxiv", "local"]] = Field(
+        None,
+        description="arxiv when the DAG fetched the PDF; local when it was uploaded by hand",
+    )
 
     # Parsed PDF content (optional - added when PDF is processed)
     raw_text: Optional[str] = Field(None, description="Full raw text extracted from PDF")
@@ -54,6 +58,7 @@ class PaperResponse(PaperBase):
 
     id: UUID
     domains: List[str] = Field(default_factory=list, description="Corpus domain tags")
+    source: Optional[Literal["arxiv", "local"]] = Field(None, description="arxiv or local")
 
     # Parsed PDF content (optional fields)
     raw_text: Optional[str] = Field(None, description="Full raw text extracted from PDF")
