@@ -20,11 +20,13 @@ _Last updated: 2026-11-09 by Claude (review session)._
 
 **Where we are.** Jina works again after a paid top-up. 240 arXiv papers have
 text in Postgres but zero chunks in OpenSearch (see INC-001). Design for the
-indexer fix and the recovery script is agreed (D-003, D-004). Grok is writing
-the implementation prompt for Devin; Claude reviews it before it goes out.
+indexer fix and the recovery script is agreed (D-003, D-004, D-006). The
+implementation prompt for Devin is final (drafted by Grok, reviewed by Claude,
+with an explicit confirmation protocol for commands).
 
-**Next step.** Review Grok's prompt for Devin → Devin implements code + tests +
-dry-run only (D-005) → owner decides the paid `--limit 5 --no-dry-run` test.
+**Next step.** Devin implements code + tests, asks for confirmation before the
+dry-run, and stops (D-005) → owner decides the paid `--limit 5 --no-dry-run`
+test.
 
 **Measured on 2026-11-09** (read-only queries to Postgres and OpenSearch):
 
@@ -66,6 +68,30 @@ dry-run only (D-005) → owner decides the paid `--limit 5 --no-dry-run` test.
 ---
 
 ## Decisions
+
+### D-006 — Classify each paper by reading its chunk ids; confirm risky commands (2026-11-09)
+
+- **Decision (refines D-003).** The indexer never infers a paper's state from
+  an exception or from the counts `helpers.bulk` returns: `BulkIndexError` is
+  raised even after part of the bulk was written. It records the paper's
+  `_id`s before the bulk, reads them again after the bulk (even if it raised)
+  and after the delete, and classifies from what it read:
+  - **success:** ids are exactly `{arxiv_id}:0..n-1`;
+  - **failed, nothing written:** ids equal the ones before the bulk;
+  - **mixed chunks** (warning, not success): ids changed but are not the full
+    new set; logged with the phrase "chunks mixtos" and the `arxiv_id`;
+  - **failed:** the read after the bulk could not be done;
+  - **empty:** the chunker produced nothing; not a failure, no Jina call.
+- **Decision (process).** Devin may run unit tests with mocks without asking.
+  Any command that connects to the real Postgres or OpenSearch (including the
+  read-only dry-run), any `git push` / PR, or any dependency change needs an
+  explicit approval from the owner for that exact command. Calls to Jina and
+  writes to OpenSearch stay forbidden in this stage, approval or not. Devin's
+  delivery lists every non-test command it ran.
+- **Why.** Partial bulks are real; only a read tells them apart. The owner
+  prefers auditing explicit confirmation requests over technical blocks.
+- **By.** Claude proposed; Grok integrated; owner chose the confirmation
+  protocol.
 
 ### D-005 — Devin implements; no paid or destructive runs (2026-11-09)
 
