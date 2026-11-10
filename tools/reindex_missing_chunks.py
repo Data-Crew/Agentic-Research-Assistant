@@ -25,6 +25,12 @@ Selector per paper (D-004, D-006):
 
 ``--limit N`` caps how many papers would be indexed, not how many are scanned.
 
+Exit code: 0 only when every paper was classified and every selected paper
+ended in ``success``. A paper whose chunk ids could not be read lands in
+``error`` and is never selected; the run still indexes the others, but exits
+1 (dry-run included) so an unread paper is not mistaken for a finished one.
+Re-run once OpenSearch answers to cover it.
+
 Examples:
 
     uv run python tools/reindex_missing_chunks.py
@@ -212,8 +218,20 @@ async def run(args: argparse.Namespace) -> int:
 
     print_plan(plan, selected_ids)
 
+    unread = [row["arxiv_id"] for row in plan if row["bucket"] == BUCKET_ERROR]
+    clean_exit = 1 if unread else 0
+
+    def report_unread() -> None:
+        if unread:
+            print(
+                f"unread: {len(unread)} paper(s) could not be read from OpenSearch and were not "
+                f"evaluated ({', '.join(unread[:10])}{', ...' if len(unread) > 10 else ''}); "
+                "re-run to cover them. Exiting 1."
+            )
+
     if args.dry_run or not selected:
-        return 0
+        report_unread()
+        return clean_exit
 
     indexing = make_hybrid_indexing_service()
     indexing.opensearch_client.setup_indices(force=False)
@@ -247,7 +265,8 @@ async def run(args: argparse.Namespace) -> int:
 
     avg = total_tokens / total_chunks_indexed if total_chunks_indexed else 0.0
     print(f"done: papers={processed} total_tokens={total_tokens} tokens_per_chunk_avg={avg:.0f}")
-    return 0
+    report_unread()
+    return clean_exit
 
 
 def main() -> None:

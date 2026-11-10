@@ -175,6 +175,58 @@ async def test_dry_run_reads_but_never_calls_jina_or_writes(monkeypatch, capsys)
 
 
 @pytest.mark.asyncio
+async def test_dry_run_with_unreadable_paper_exits_nonzero(monkeypatch, capsys):
+    """A paper whose ids cannot be read is not evaluated: dry-run must not exit 0."""
+    papers = [_stored_paper("1706.03762"), _stored_paper("2401.00001")]
+    # 2401.00001 is missing from the map -> get_chunk_ids returns None
+    _, indexing = _wire_run(monkeypatch, papers, {"1706.03762": set()})
+
+    rc = await reindex.run(reindex.build_parser().parse_args([]))
+
+    assert rc == 1
+    indexing.index_paper.assert_not_called()
+    out = capsys.readouterr().out
+    assert "error=1" in out
+    assert "unread: 1 paper(s)" in out
+    assert "2401.00001" in out
+
+
+@pytest.mark.asyncio
+async def test_no_dry_run_indexes_others_but_exits_nonzero_on_unreadable(monkeypatch, capsys):
+    """Readable papers are still indexed; the unread one turns the exit code to 1."""
+    papers = [_stored_paper("1706.03762"), _stored_paper("2401.00001")]
+    _, indexing = _wire_run(
+        monkeypatch,
+        papers,
+        {"1706.03762": set()},
+        indexing_stats=[
+            {"status": "success", "chunks_indexed": 4, "chunks_with_page_start": 4, "total_tokens": 4000, "errors": 0},
+        ],
+    )
+
+    rc = await reindex.run(reindex.build_parser().parse_args(["--no-dry-run"]))
+
+    assert rc == 1
+    assert indexing.index_paper.await_count == 1
+    out = capsys.readouterr().out
+    assert "done: papers=1" in out
+    assert "unread: 1 paper(s)" in out
+
+
+@pytest.mark.asyncio
+async def test_only_unreadable_papers_exits_nonzero_without_indexing(monkeypatch, capsys):
+    """Nothing selected because every read failed: still not a success."""
+    papers = [_stored_paper("1706.03762")]
+    _, indexing = _wire_run(monkeypatch, papers, {})
+
+    rc = await reindex.run(reindex.build_parser().parse_args(["--no-dry-run"]))
+
+    assert rc == 1
+    indexing.index_paper.assert_not_called()
+    assert "unread: 1 paper(s)" in capsys.readouterr().out
+
+
+@pytest.mark.asyncio
 async def test_no_dry_run_indexes_selected_and_reports_tokens(monkeypatch, capsys):
     papers = [_stored_paper("1706.03762"), _stored_paper("2401.00001")]
     _, indexing = _wire_run(

@@ -39,6 +39,21 @@ OpenSearch: every chunk has a stable id and `source=arxiv`; index now holds
 Next: PR `fix/indexer-stable-ids` → `feat/dgx-connection`, then the remaining
 214 papers in batches.
 
+**Exit code fix (Claude, 2026-11-10, branch `fix/reindex-exit-on-unread`).**
+Devin Review flagged that a paper whose chunk ids could not be read lands in
+`error`, is never selected, and the script still exited 0. Now the script
+indexes the readable papers as before but exits 1 (dry-run included) and
+prints `unread: N paper(s) ...` when any paper is in `error`. 3 tests added
+(350 unit tests pass). Read-only dry-run on 2026-11-10:
+`to_index=214 already_recovered=7 skip_has_chunks=192 skip_no_text=22 error=0`
+(exit 0). The 7 recovered are the 5 from the paid test plus 2 papers the DAG
+indexed on 2026-11-10 with the new indexer (stable ids, complete); the DAG
+also stored 1 paper without text. Postgres now holds 435 papers.
+
+**To look at later.** 8 papers stored by a DAG run on 2026-11-09 ~15:04 UTC
+ended with zero chunks (5 of them were the paid test). Check that run's
+Airflow log; the recovery script covers the remaining ones either way.
+
 **Live code note.** Airflow mounts `./src` and `./airflow/dags` from the
 working tree, so the DAG runs whatever branch is checked out. With
 `fix/indexer-stable-ids` checked out, the next scheduled run (weekdays 06:00
