@@ -50,6 +50,30 @@ prints `unread: N paper(s) ...` when any paper is in `error`. 3 tests added
 indexed on 2026-11-10 with the new indexer (stable ids, complete); the DAG
 also stored 1 paper without text. Postgres now holds 435 papers.
 
+**Recovery complete (Claude, 2026-11-10, approved by owner).** The 214
+remaining papers were indexed from `feat/dgx-connection` in four batches
+(`--limit 50` ×3, then `--limit 64`): 214/214 `success`, no failure, no mixed
+chunks, exit 0 every time.
+
+| Batch | Papers | Chunks | With page | Tokens | Tokens/chunk |
+|---|---|---|---|---|---|
+| Test (2026-11-09) | 5 | 93 | 93 | 85,114 | 915 |
+| 1 | 50 | 1,917 | 1,917 | 2,079,439 | 1,085 |
+| 2 | 50 | 1,741 | 1,741 | 1,710,122 | 982 |
+| 3 | 50 | 1,396 | 1,396 | 1,384,342 | 992 |
+| 4 | 64 | 1,970 | 1,193 | 1,884,366 | 957 |
+| **Total** | **219** | **7,117** | **6,340** | **7,143,383** | **~1,004** |
+
+After the last batch (read-only checks): OpenSearch holds 13,235 chunks from
+413 papers, none without `embedding`; dry-run gives `to_index=0
+already_recovered=221 skip_has_chunks=192 skip_no_text=22 error=0`. Expected
+Jina balance ~992.66M (999,799,235 minus the runs above, minus DAG usage).
+
+24 papers in batch 4 (all arXiv `2606.*`, 777 chunks) were indexed **without
+`page_start`**: their sections in Postgres have no page data. They are
+searchable, but their passages are left out of `citations`. Chunks without
+`page_start` are now 1,129 (352 before + 777).
+
 **To look at later.** 8 papers stored by a DAG run on 2026-11-09 ~15:04 UTC
 ended with zero chunks (5 of them were the paid test). Check that run's
 Airflow log; the recovery script covers the remaining ones either way.
@@ -100,10 +124,12 @@ be indexed; the 192 already-indexed papers (including the 5 locals) are
 skipped because all their ids are random; the 21 text-less papers are
 skipped.
 
-**Next step.** Owner decides and runs the paid
-`tools/reindex_missing_chunks.py --limit 5 --no-dry-run` test (it calls Jina
-and writes OpenSearch; Devin does not run it). Then review tokens per chunk
-(~1,000 expected) before the full 219-paper run.
+**Next step (2026-11-10).** Recovery of the 219 is done (see "Recovery
+complete" above). Pick the next open item: fill `source` for the 45 papers
+(no Jina), re-ingest `ye-2009-ipu` / IRS / FAA one at a time, re-parse the 34
+`2606.*` papers without pages, or the 21+1 papers without text. Then PR
+`feat/dgx-connection` → `main` (merge commit, not squash: this log cites
+commit hashes).
 
 **Measured on 2026-11-09** (read-only queries to Postgres and OpenSearch):
 
@@ -117,10 +143,12 @@ and writes OpenSearch; Devin does not run it). Then review tokens per chunk
 | Chunks with `source=local` | 0. 45 papers (the 5 locals + ~40 arXiv) have empty `source` in OpenSearch |
 | Jina balance (dashboard) | 999,799,235 tokens |
 
-**Do not run until the indexer fix (D-003) is merged:**
+**Do not run from a checkout without the indexer fix (D-003).** D-003 is merged
+into `feat/dgx-connection` (PR #1, 2026-11-10) but **not into `main` yet**. From
+`main` (or any branch without it), these still delete before embedding:
 
-- `tools/backfill_pages.py --no-dry-run`. It deletes chunks before embedding,
-  and its `skip_has_pages` would skip the 219 anyway.
+- `tools/backfill_pages.py --no-dry-run`. Its `skip_has_pages` also skips
+  papers whose Postgres sections already have pages.
 - `tools/ingest_local.py` on a document that already has chunks
   (`replace_existing=True` deletes first).
 - Manual re-runs of the Airflow ingestion DAG over papers already indexed.
@@ -137,7 +165,10 @@ and writes OpenSearch; Devin does not run it). Then review tokens per chunk
 **Open items, out of the current stage:**
 
 - Fill `source` for the 45 papers via `update_by_query` (no Jina calls).
-- 10 arXiv `2606.*` papers whose chunks lack `page_start`.
+- 34 arXiv `2606.*` papers whose chunks lack `page_start`: the 10 found on
+  2026-11-09 plus 24 recovered on 2026-11-10 from sections without pages.
+  They need a PDF re-parse to gain citations; with D-003 merged, a re-parse
+  no longer risks leaving them at zero chunks.
 - 21 papers with no text in Postgres (need PDF download + parse).
 - Re-ingest `ye-2009-ipu`, IRS and FAA documents one at a time with
   `ingest_local.py`, re-parsing the PDF, after D-003 is merged.
