@@ -30,6 +30,15 @@ added (347 unit tests pass). The known blind spot of id-based classification
 (re-index of an already-complete paper whose bulk writes nothing reads as
 success with old text) is documented in `_classify_state`.
 
+**Paid test run (Claude, 2026-11-09, approved by owner).**
+`tools/reindex_missing_chunks.py --limit 5 --no-dry-run` on
+`fix/indexer-stable-ids`: 5/5 `success`, 93 chunks, all with `page_start`,
+85,114 tokens (915 per chunk on average, range 734–1,058). Verified in
+OpenSearch: every chunk has a stable id and `source=arxiv`; index now holds
+6,150 chunks from 197 papers. Expected Jina balance afterwards: ~999,714,121.
+Next: PR `fix/indexer-stable-ids` → `feat/dgx-connection`, then the remaining
+214 papers in batches.
+
 **Live code note.** Airflow mounts `./src` and `./airflow/dags` from the
 working tree, so the DAG runs whatever branch is checked out. With
 `fix/indexer-stable-ids` checked out, the next scheduled run (weekdays 06:00
