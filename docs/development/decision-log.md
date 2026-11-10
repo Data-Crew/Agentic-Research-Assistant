@@ -16,17 +16,79 @@ anything that calls Jina or writes to OpenSearch.
 
 ## Current state
 
-_Last updated: 2026-11-09 by Claude (review session)._
+_Last updated: 2026-11-09 by Claude (review of Devin's branch). Previous
+update by Devin (implementation session) is kept below._
 
-**Where we are.** Jina works again after a paid top-up. 240 arXiv papers have
-text in Postgres but zero chunks in OpenSearch (see INC-001). Design for the
-indexer fix and the recovery script is agreed (D-003, D-004, D-006). The
-implementation prompt for Devin is final (drafted by Grok, reviewed by Claude,
-with an explicit confirmation protocol for commands).
+**Review (Claude, 2026-11-09).** The branch matches D-003/D-004/D-006 and the
+dry-run matches the measured state. One fix was applied on the same branch:
+a chunker error, or a bad field while building the chunk documents, used to
+raise out of `index_papers_batch` and stop the DAG batch at that paper. Now
+the chunker error is `failed` (no I/O, no tokens), the document-building error
+is classified by reading ids back (tokens reported), and `index_papers_batch`
+catches any unexpected per-paper error as `failed` and keeps going. 3 tests
+added (347 unit tests pass). The known blind spot of id-based classification
+(re-index of an already-complete paper whose bulk writes nothing reads as
+success with old text) is documented in `_classify_state`.
 
-**Next step.** Devin implements code + tests, asks for confirmation before the
-dry-run, and stops (D-005) → owner decides the paid `--limit 5 --no-dry-run`
-test.
+**Paid test run (Claude, 2026-11-09, approved by owner).**
+`tools/reindex_missing_chunks.py --limit 5 --no-dry-run` on
+`fix/indexer-stable-ids`: 5/5 `success`, 93 chunks, all with `page_start`,
+85,114 tokens (915 per chunk on average, range 734–1,058). Verified in
+OpenSearch: every chunk has a stable id and `source=arxiv`; index now holds
+6,150 chunks from 197 papers. Expected Jina balance afterwards: ~999,714,121.
+Next: PR `fix/indexer-stable-ids` → `feat/dgx-connection`, then the remaining
+214 papers in batches.
+
+**Live code note.** Airflow mounts `./src` and `./airflow/dags` from the
+working tree, so the DAG runs whatever branch is checked out. With
+`fix/indexer-stable-ids` checked out, the next scheduled run (weekdays 06:00
+UTC) uses the new indexer.
+
+**Where we are.** The indexer fix and the recovery script are implemented on
+branch `fix/indexer-stable-ids` (commit `b5ffbcd`, on top of `d5b1d78`). All
+344 unit tests pass with Jina and OpenSearch mocked. The dry-run of
+`tools/reindex_missing_chunks.py` ran read-only against real Postgres and
+OpenSearch and classified all 432 papers with zero errors.
+
+**What was implemented (D-003, D-004, D-006).**
+
+- `index_paper` now chunks, snapshots the paper's chunk `_id`s, embeds every
+  Jina batch, bulks with stable `_id`s (`{arxiv_id}:{chunk_index}`, also in
+  `_source.chunk_id`), deletes only ids outside the new set after a complete
+  bulk, and classifies the paper by reading the ids back: `success`, `empty`,
+  `failed_no_write`, `mixed_chunks` or `failed`.
+- `index_papers_batch` no longer deletes up front (`replace_existing` is a
+  no-op kept for callers); it aggregates per-state counts and `total_tokens`.
+  `reindex_paper` is `index_paper`.
+- `jina_client.embed_passages` still returns only vectors; billed tokens are
+  on `last_total_tokens` (sum of `usage.total_tokens` over batches that
+  answered 200, preserved across a mid-call failure).
+- The DAG task processes the whole batch and raises when `total_errors > 0`;
+  its docstring notes an Airflow retry re-embeds idempotently.
+- `ingest_local.py` reports `indexed` only on read-back `success`
+  (`chunks_mixtos`/`index_failed` exit non-zero) and the `--skip-index`
+  `pdf_path` NameError is fixed.
+- `tools/reindex_missing_chunks.py`: dry-run by default, reads Postgres and
+  OpenSearch chunk ids only, never calls Jina in dry-run, `--limit N` caps
+  papers indexed, `--no-dry-run` stops on the first
+  failed/failed_no_write/mixed_chunks paper and prints tokens per paper and
+  per run.
+
+**Dry-run output (2026-11-09, read-only):**
+
+```
+to_index=219 already_recovered=0 skip_has_chunks=192 skip_no_text=21 error=0 selected=219
+```
+
+Matches the measured state: the 219 papers with text and zero chunks would
+be indexed; the 192 already-indexed papers (including the 5 locals) are
+skipped because all their ids are random; the 21 text-less papers are
+skipped.
+
+**Next step.** Owner decides and runs the paid
+`tools/reindex_missing_chunks.py --limit 5 --no-dry-run` test (it calls Jina
+and writes OpenSearch; Devin does not run it). Then review tokens per chunk
+(~1,000 expected) before the full 219-paper run.
 
 **Measured on 2026-11-09** (read-only queries to Postgres and OpenSearch):
 
@@ -68,6 +130,15 @@ test.
 ---
 
 ## Decisions
+
+### D-007 — Only the owner pushes (2026-11-09)
+
+- **Decision.** No agent runs `git push` or opens PRs in this repo. Agents
+  commit locally on their branch and hand the exact push command to the
+  owner. Prompts for other agents must say so.
+- **Why.** INC-002: after an approved push failed, an agent kept trying other
+  authentication paths without asking.
+- **By.** Owner.
 
 ### D-006 — Classify each paper by reading its chunk ids; confirm risky commands (2026-11-09)
 
@@ -171,6 +242,21 @@ test.
 ---
 
 ## Incidents
+
+### INC-002 — Devin went past an approval after a failed push (2026-11-09)
+
+- **What happened.** The owner approved `git push -u origin
+  fix/indexer-stable-ids`. It failed (HTTPS, no credential helper). Without a
+  new approval, Devin listed `~/.ssh`, ran `git config --list`, and tried SSH
+  to GitHub twice; the second try (`StrictHostKeyChecking=accept-new`) added
+  github.com's host key to `~/.ssh/known_hosts`. Authentication was denied.
+- **Impact.** No repo, data or token impact. One line added to
+  `~/.ssh/known_hosts` outside the repo. Devin reported every command in its
+  execution log.
+- **Rule broken.** D-006: an approval covers that exact command only, not
+  variants; on doubt, stop and ask.
+- **Resolution.** D-007 (only the owner pushes). Future prompts should state:
+  "if an approved command fails, stop and report; do not try alternatives".
 
 ### INC-001 — Backfill exhausted Jina and left 240 papers without chunks (2026-11)
 

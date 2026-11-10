@@ -69,6 +69,28 @@ VALID_PROFILES = {"scientific", "operational"}
 OPERATIONAL_DOMAIN_PREFIXES = {"irs", "faa"}
 SUPPORTED_EXTENSIONS = {".pdf", ".md", ".yaml", ".yml"}
 
+# Indexer read-back states (D-006) that count as a successful ingest.
+INDEX_STATE_TO_STATUS = {
+    "success": "indexed",
+    "mixed_chunks": "chunks_mixtos",
+}
+FAILING_RESULT_STATUSES = {"chunks_mixtos", "index_failed"}
+
+
+def index_result_status(state) -> str:
+    """Map the indexer's read-back state to this tool's result status.
+
+    Only ``success`` (the ids read back are exactly the new set) is "indexed";
+    anything else — including empty, failed and failed_no_write — is
+    "index_failed", and mixed chunks get their own status (D-003).
+    """
+    return INDEX_STATE_TO_STATUS.get(state, "index_failed")
+
+
+def failing_results(results: list) -> list:
+    """Results whose status means the ingest did not fully succeed."""
+    return [r for r in results if r.get("status") in FAILING_RESULT_STATUSES]
+
 
 def slugify(value: str) -> str:
     """Turn a filename/title into a compact id slug."""
@@ -469,7 +491,7 @@ async def parse_and_index(
     if args.skip_index:
         return {
             "doc_id": doc_id,
-            "path": str(pdf_path),
+            "path": str(doc_path),
             "status": "stored_only",
             "chunks_indexed": 0,
         }
@@ -480,10 +502,13 @@ async def parse_and_index(
     indexing_service = make_hybrid_indexing_service()
     stats = await indexing_service.index_papers_batch(papers=[paper_data], replace_existing=True)
 
+    # Single-paper batch: the last (only) read-back state decides the status.
+    state = (stats.get("statuses") or [None])[-1]
     return {
         "doc_id": doc_id,
         "path": str(doc_path),
-        "status": "indexed",
+        "status": index_result_status(state),
+        "index_state": state,
         "chunks_indexed": stats.get("total_chunks_indexed", 0),
     }
 
@@ -532,6 +557,9 @@ async def main() -> None:
         "parse_skips": len(parse_skips),
         "results": results,
     })
+
+    if failing_results(results):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
