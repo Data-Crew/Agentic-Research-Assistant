@@ -57,6 +57,12 @@ class HybridIndexingService:
         :param expected_ids: the new ``{arxiv_id}:{i}`` set, or None when no
             bulk ran (embedding failure) so success is impossible
         :returns: one of the STATUS_* constants
+
+        Known blind spot: ids cannot tell old content from new. Re-indexing a
+        paper that already held exactly ``{arxiv_id}:0..n-1`` with the same n,
+        when the bulk then writes nothing, still reads back as success with
+        the previous text. Harmless for an Airflow retry (same content); for a
+        re-ingest of an edited document, re-run it if the bulk logged an error.
         """
         if ids_after is None:
             return STATUS_FAILED
@@ -122,15 +128,20 @@ class HybridIndexingService:
             logger.error("Paper missing arxiv_id")
             return self._paper_stats(status=STATUS_FAILED, errors=1)
 
-        # Step 1: chunk the paper (pure CPU, no I/O)
-        chunks = self.chunker.chunk_paper(
-            title=paper_data.get("title", ""),
-            abstract=paper_data.get("abstract", ""),
-            full_text=paper_data.get("raw_text") or paper_data.get("full_text") or "",
-            arxiv_id=arxiv_id,
-            paper_id=paper_id,
-            sections=paper_data.get("sections"),
-        )
+        # Step 1: chunk the paper (pure CPU, no I/O). A chunker error happens
+        # before any read, embed or write: report it as failed and move on.
+        try:
+            chunks = self.chunker.chunk_paper(
+                title=paper_data.get("title", ""),
+                abstract=paper_data.get("abstract", ""),
+                full_text=paper_data.get("raw_text") or paper_data.get("full_text") or "",
+                arxiv_id=arxiv_id,
+                paper_id=paper_id,
+                sections=paper_data.get("sections"),
+            )
+        except Exception as e:
+            logger.error(f"Chunking failed for paper {arxiv_id}: {e}")
+            return self._paper_stats(status=STATUS_FAILED, errors=1)
 
         if not chunks:
             logger.warning(f"No chunks created for paper {arxiv_id}")
@@ -188,42 +199,27 @@ class HybridIndexingService:
                 errors=1,
             )
 
-        # Step 4: prepare chunks with embeddings and stable document ids
+        # Step 4: prepare chunks with embeddings and stable document ids.
+        # Tokens are already spent here, but nothing was written yet: a bad
+        # field (e.g. non-string authors) is classified by reading ids back.
         expected_ids = {f"{arxiv_id}:{i}" for i in range(chunk_count)}
-        chunks_with_embeddings = []
-        chunks_with_page_start = 0
-
-        for chunk, embedding in zip(chunks, embeddings):
-            # Prepare chunk data for OpenSearch
-            chunk_data = {
-                "chunk_id": f"{arxiv_id}:{chunk.metadata.chunk_index}",
-                "arxiv_id": chunk.arxiv_id,
-                "paper_id": chunk.paper_id,
-                "chunk_index": chunk.metadata.chunk_index,
-                "chunk_text": chunk.text,
-                "chunk_word_count": chunk.metadata.word_count,
-                "start_char": chunk.metadata.start_char,
-                "end_char": chunk.metadata.end_char,
-                "section_title": chunk.metadata.section_title,
-                "page_start": chunk.metadata.page_start,
-                "page_end": chunk.metadata.page_end,
-                "embedding_model": "jina-embeddings-v3",
-                # Denormalized paper metadata for efficient search
-                "title": paper_data.get("title", ""),
-                "authors": ", ".join(paper_data.get("authors", []))
-                if isinstance(paper_data.get("authors"), list)
-                else paper_data.get("authors", ""),
-                "abstract": paper_data.get("abstract", ""),
-                "categories": paper_data.get("categories", []),
-                "domains": paper_data.get("domains") or [],
-                "source": paper_data.get("source") or "",
-                "pdf_url": paper_data.get("pdf_url", ""),
-                "published_date": paper_data.get("published_date"),
-            }
-            if chunk_data["page_start"] is not None:
-                chunks_with_page_start += 1
-
-            chunks_with_embeddings.append({"chunk_data": chunk_data, "embedding": embedding})
+        try:
+            chunks_with_embeddings, chunks_with_page_start = self._build_chunk_documents(arxiv_id, paper_data, chunks, embeddings)
+        except Exception as e:
+            logger.error(f"Preparing chunk documents failed for paper {arxiv_id}: {e}")
+            status = self._classify_state(
+                ids_before,
+                self.opensearch_client.get_chunk_ids(arxiv_id),
+                expected_ids=None,
+            )
+            self._log_state(arxiv_id, status, chunk_count, total_tokens)
+            return self._paper_stats(
+                status=status,
+                chunks_created=chunk_count,
+                embeddings_generated=len(embeddings),
+                total_tokens=total_tokens,
+                errors=1,
+            )
 
         # Step 5: bulk index. helpers.bulk can raise BulkIndexError after part
         # of the batch was written; neither the raise nor its counters are
@@ -263,6 +259,49 @@ class HybridIndexingService:
             errors=0 if is_success else 1,
         )
 
+    @staticmethod
+    def _build_chunk_documents(arxiv_id: str, paper_data: Dict, chunks, embeddings):
+        """Build the OpenSearch documents for a paper's chunks.
+
+        :returns: ``(chunks_with_embeddings, chunks_with_page_start)``
+        """
+        chunks_with_embeddings = []
+        chunks_with_page_start = 0
+
+        for chunk, embedding in zip(chunks, embeddings):
+            # Prepare chunk data for OpenSearch
+            chunk_data = {
+                "chunk_id": f"{arxiv_id}:{chunk.metadata.chunk_index}",
+                "arxiv_id": chunk.arxiv_id,
+                "paper_id": chunk.paper_id,
+                "chunk_index": chunk.metadata.chunk_index,
+                "chunk_text": chunk.text,
+                "chunk_word_count": chunk.metadata.word_count,
+                "start_char": chunk.metadata.start_char,
+                "end_char": chunk.metadata.end_char,
+                "section_title": chunk.metadata.section_title,
+                "page_start": chunk.metadata.page_start,
+                "page_end": chunk.metadata.page_end,
+                "embedding_model": "jina-embeddings-v3",
+                # Denormalized paper metadata for efficient search
+                "title": paper_data.get("title", ""),
+                "authors": ", ".join(paper_data.get("authors", []))
+                if isinstance(paper_data.get("authors"), list)
+                else paper_data.get("authors", ""),
+                "abstract": paper_data.get("abstract", ""),
+                "categories": paper_data.get("categories", []),
+                "domains": paper_data.get("domains") or [],
+                "source": paper_data.get("source") or "",
+                "pdf_url": paper_data.get("pdf_url", ""),
+                "published_date": paper_data.get("published_date"),
+            }
+            if chunk_data["page_start"] is not None:
+                chunks_with_page_start += 1
+
+            chunks_with_embeddings.append({"chunk_data": chunk_data, "embedding": embedding})
+
+        return chunks_with_embeddings, chunks_with_page_start
+
     async def index_papers_batch(self, papers: List[Dict], replace_existing: bool = False) -> Dict[str, object]:
         """Index multiple papers in batch.
 
@@ -300,8 +339,13 @@ class HybridIndexingService:
         }
 
         for paper in papers:
-            # Index the paper
-            stats = await self.index_paper(paper)
+            # Index the paper. An unexpected error in one paper must not stop
+            # the batch (the DAG processes every paper and fails at the end).
+            try:
+                stats = await self.index_paper(paper)
+            except Exception as e:
+                logger.error(f"Unexpected error indexing paper {paper.get('arxiv_id')}: {e}")
+                stats = self._paper_stats(status=STATUS_FAILED, errors=1)
             status = stats.get("status", STATUS_FAILED)
 
             # Update totals

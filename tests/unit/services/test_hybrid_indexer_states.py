@@ -304,6 +304,65 @@ async def test_batch_aggregates_states_tokens_and_never_deletes_up_front():
 
 
 @pytest.mark.asyncio
+async def test_chunker_error_is_failed_without_any_io():
+    """A chunker exception is reported, not raised: no read, embed or write."""
+    service, os_mock, embeddings = make_service(5)
+    service.chunker.chunk_paper.side_effect = ValueError("malformed sections")
+
+    stats = await service.index_paper(make_paper())
+
+    assert stats["status"] == STATUS_FAILED
+    assert stats["errors"] == 1
+    assert stats["total_tokens"] == 0
+    embeddings.embed_passages.assert_not_called()
+    os_mock.get_chunk_ids.assert_not_called()
+    os_mock.bulk_index_chunks.assert_not_called()
+    os_mock.delete_chunks_not_in.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_bad_field_after_embedding_is_failed_no_write_with_tokens():
+    """Building the documents fails after Jina answered: nothing is written,
+    the state is read back, and the billed tokens are still reported."""
+    old_ids = {"random-old-1"}
+    service, os_mock, _ = make_service(3, id_reads=[old_ids, old_ids])
+    paper = make_paper()
+    paper["authors"] = ["Vaswani", 42]  # ", ".join raises TypeError
+
+    stats = await service.index_paper(paper)
+
+    assert stats["status"] == STATUS_FAILED_NO_WRITE
+    assert stats["errors"] == 1
+    assert stats["total_tokens"] == 4321
+    os_mock.bulk_index_chunks.assert_not_called()
+    os_mock.delete_chunks_not_in.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_batch_continues_after_a_paper_raises():
+    """One paper raising must not stop the rest of the batch."""
+    service, _, _ = make_service(0)
+    ok = {
+        "status": "success",
+        "chunks_created": 2,
+        "chunks_indexed": 2,
+        "embeddings_generated": 2,
+        "chunks_with_page_start": 2,
+        "total_tokens": 10,
+        "errors": 0,
+    }
+    service.index_paper = AsyncMock(side_effect=[RuntimeError("boom"), ok])
+
+    stats = await service.index_papers_batch([make_paper("a"), make_paper("b")])
+
+    assert stats["papers_processed"] == 2
+    assert stats["statuses"] == [STATUS_FAILED, STATUS_SUCCESS]
+    assert stats["papers_failed"] == 1
+    assert stats["total_errors"] == 1
+    assert stats["total_chunks_indexed"] == 2
+
+
+@pytest.mark.asyncio
 async def test_reindex_paper_is_index_paper():
     service, _, _ = make_service(0)
     service.index_paper = AsyncMock(return_value={"status": "success"})

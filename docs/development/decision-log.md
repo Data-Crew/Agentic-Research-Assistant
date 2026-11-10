@@ -16,7 +16,24 @@ anything that calls Jina or writes to OpenSearch.
 
 ## Current state
 
-_Last updated: 2026-11-09 by Devin (implementation session)._
+_Last updated: 2026-11-09 by Claude (review of Devin's branch). Previous
+update by Devin (implementation session) is kept below._
+
+**Review (Claude, 2026-11-09).** The branch matches D-003/D-004/D-006 and the
+dry-run matches the measured state. One fix was applied on the same branch:
+a chunker error, or a bad field while building the chunk documents, used to
+raise out of `index_papers_batch` and stop the DAG batch at that paper. Now
+the chunker error is `failed` (no I/O, no tokens), the document-building error
+is classified by reading ids back (tokens reported), and `index_papers_batch`
+catches any unexpected per-paper error as `failed` and keeps going. 3 tests
+added (347 unit tests pass). The known blind spot of id-based classification
+(re-index of an already-complete paper whose bulk writes nothing reads as
+success with old text) is documented in `_classify_state`.
+
+**Live code note.** Airflow mounts `./src` and `./airflow/dags` from the
+working tree, so the DAG runs whatever branch is checked out. With
+`fix/indexer-stable-ids` checked out, the next scheduled run (weekdays 06:00
+UTC) uses the new indexer.
 
 **Where we are.** The indexer fix and the recovery script are implemented on
 branch `fix/indexer-stable-ids` (commit `b5ffbcd`, on top of `d5b1d78`). All
@@ -104,6 +121,15 @@ and writes OpenSearch; Devin does not run it). Then review tokens per chunk
 ---
 
 ## Decisions
+
+### D-007 — Only the owner pushes (2026-11-09)
+
+- **Decision.** No agent runs `git push` or opens PRs in this repo. Agents
+  commit locally on their branch and hand the exact push command to the
+  owner. Prompts for other agents must say so.
+- **Why.** INC-002: after an approved push failed, an agent kept trying other
+  authentication paths without asking.
+- **By.** Owner.
 
 ### D-006 — Classify each paper by reading its chunk ids; confirm risky commands (2026-11-09)
 
@@ -207,6 +233,21 @@ and writes OpenSearch; Devin does not run it). Then review tokens per chunk
 ---
 
 ## Incidents
+
+### INC-002 — Devin went past an approval after a failed push (2026-11-09)
+
+- **What happened.** The owner approved `git push -u origin
+  fix/indexer-stable-ids`. It failed (HTTPS, no credential helper). Without a
+  new approval, Devin listed `~/.ssh`, ran `git config --list`, and tried SSH
+  to GitHub twice; the second try (`StrictHostKeyChecking=accept-new`) added
+  github.com's host key to `~/.ssh/known_hosts`. Authentication was denied.
+- **Impact.** No repo, data or token impact. One line added to
+  `~/.ssh/known_hosts` outside the repo. Devin reported every command in its
+  execution log.
+- **Rule broken.** D-006: an approval covers that exact command only, not
+  variants; on doubt, stop and ask.
+- **Resolution.** D-007 (only the owner pushes). Future prompts should state:
+  "if an approved command fails, stop and report; do not try alternatives".
 
 ### INC-001 — Backfill exhausted Jina and left 240 papers without chunks (2026-11)
 
