@@ -16,17 +16,53 @@ anything that calls Jina or writes to OpenSearch.
 
 ## Current state
 
-_Last updated: 2026-11-09 by Claude (review session)._
+_Last updated: 2026-11-09 by Devin (implementation session)._
 
-**Where we are.** Jina works again after a paid top-up. 240 arXiv papers have
-text in Postgres but zero chunks in OpenSearch (see INC-001). Design for the
-indexer fix and the recovery script is agreed (D-003, D-004, D-006). The
-implementation prompt for Devin is final (drafted by Grok, reviewed by Claude,
-with an explicit confirmation protocol for commands).
+**Where we are.** The indexer fix and the recovery script are implemented on
+branch `fix/indexer-stable-ids` (commit `b5ffbcd`, on top of `d5b1d78`). All
+344 unit tests pass with Jina and OpenSearch mocked. The dry-run of
+`tools/reindex_missing_chunks.py` ran read-only against real Postgres and
+OpenSearch and classified all 432 papers with zero errors.
 
-**Next step.** Devin implements code + tests, asks for confirmation before the
-dry-run, and stops (D-005) → owner decides the paid `--limit 5 --no-dry-run`
-test.
+**What was implemented (D-003, D-004, D-006).**
+
+- `index_paper` now chunks, snapshots the paper's chunk `_id`s, embeds every
+  Jina batch, bulks with stable `_id`s (`{arxiv_id}:{chunk_index}`, also in
+  `_source.chunk_id`), deletes only ids outside the new set after a complete
+  bulk, and classifies the paper by reading the ids back: `success`, `empty`,
+  `failed_no_write`, `mixed_chunks` or `failed`.
+- `index_papers_batch` no longer deletes up front (`replace_existing` is a
+  no-op kept for callers); it aggregates per-state counts and `total_tokens`.
+  `reindex_paper` is `index_paper`.
+- `jina_client.embed_passages` still returns only vectors; billed tokens are
+  on `last_total_tokens` (sum of `usage.total_tokens` over batches that
+  answered 200, preserved across a mid-call failure).
+- The DAG task processes the whole batch and raises when `total_errors > 0`;
+  its docstring notes an Airflow retry re-embeds idempotently.
+- `ingest_local.py` reports `indexed` only on read-back `success`
+  (`chunks_mixtos`/`index_failed` exit non-zero) and the `--skip-index`
+  `pdf_path` NameError is fixed.
+- `tools/reindex_missing_chunks.py`: dry-run by default, reads Postgres and
+  OpenSearch chunk ids only, never calls Jina in dry-run, `--limit N` caps
+  papers indexed, `--no-dry-run` stops on the first
+  failed/failed_no_write/mixed_chunks paper and prints tokens per paper and
+  per run.
+
+**Dry-run output (2026-11-09, read-only):**
+
+```
+to_index=219 already_recovered=0 skip_has_chunks=192 skip_no_text=21 error=0 selected=219
+```
+
+Matches the measured state: the 219 papers with text and zero chunks would
+be indexed; the 192 already-indexed papers (including the 5 locals) are
+skipped because all their ids are random; the 21 text-less papers are
+skipped.
+
+**Next step.** Owner decides and runs the paid
+`tools/reindex_missing_chunks.py --limit 5 --no-dry-run` test (it calls Jina
+and writes OpenSearch; Devin does not run it). Then review tokens per chunk
+(~1,000 expected) before the full 219-paper run.
 
 **Measured on 2026-11-09** (read-only queries to Postgres and OpenSearch):
 
