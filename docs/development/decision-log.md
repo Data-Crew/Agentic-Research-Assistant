@@ -74,6 +74,21 @@ Jina balance ~992.66M (999,799,235 minus the runs above, minus DAG usage).
 searchable, but their passages are left out of `citations`. Chunks without
 `page_start` are now 1,129 (352 before + 777).
 
+**Source filled (Claude, 2026-11-10, approved by owner).** The 45 papers whose
+chunks had an empty `source` (1,317 chunks: 40 `arxiv`, 5 `local`) got the value
+stored in Postgres through one `_update_by_query` per paper, filtered to chunks
+without `arxiv`/`local`. No Jina call. The index keeps embeddings in `_source`
+(no `_source` excludes), so vectors survive the rewrite; checked per paper:
+same chunk count, every chunk still has a 1,024-dim `embedding`, and a kNN
+query with a chunk's own vector returns that chunk first. Pilot on
+`ye-2009-ipu`, then the other 44: 45/45 OK. Index now: 13,235 chunks,
+`arxiv` 13,115, `local` 120, none without `source` or `embedding`.
+
+**Page backfill dry-run (2026-11-10, read-only).** `tools/backfill_pages.py
+--domains cs-ai` plans `reparse=48 skip_has_pages=16`: the `2606.*` papers
+without pages plus papers without text whose original parse failed
+(`pdf_processed=false`, "PDF processing not available or failed").
+
 **To look at later.** 8 papers stored by a DAG run on 2026-11-09 ~15:04 UTC
 ended with zero chunks (5 of them were the paid test). Check that run's
 Airflow log; the recovery script covers the remaining ones either way.
@@ -164,7 +179,8 @@ into `feat/dgx-connection` (PR #1, 2026-11-10) but **not into `main` yet**. From
 
 **Open items, out of the current stage:**
 
-- Fill `source` for the 45 papers via `update_by_query` (no Jina calls).
+- ~~Fill `source` for the 45 papers via `update_by_query`~~ — done
+  2026-11-10, see "Source filled" above.
 - 34 arXiv `2606.*` papers whose chunks lack `page_start`: the 10 found on
   2026-11-09 plus 24 recovered on 2026-11-10 from sections without pages.
   They need a PDF re-parse to gain citations; with D-003 merged, a re-parse
