@@ -42,10 +42,18 @@ resolved under the mounted root for the seed step; other `file://` URLs are
 ignored. Seed/adoption require a read-only `count` of chunks for the
 `arxiv_id` in OpenSearch — zero chunks means the row was never indexed, so
 the file is re-ingested instead of adopted/seeded; a failed count is
-reported as a failure (residual case: a crash mid-bulk can leave some chunks
-and the row would be adopted incompletely). Failed new files keep their row
-with an empty hash — nothing is deleted — and the next run retries them.
-Seed/adoption/path-only moves never call Jina or reindex; hash and path are
+reported as a failure. A chunk count cannot distinguish a complete index
+from a partial one, so a *new* file whose index write does not fully
+succeed (`mixed_chunks`, `failed`, `failed_no_write`, post-upsert error)
+gets `content_hash = "retry"` — a sentinel that seed/adoption ignore
+(empty-hash only) and the walk re-ingests as a reported "retried" run;
+failed revisions keep their old real hash, parse errors leave no row, and
+the CLI stores the same sentinel for failed hand ingests under
+`data/ingest_pdfs/`. Nothing is ever deleted. Residual adoption cases: a
+crash mid-bulk can leave some chunks, and an old empty-hash row whose file
+was replaced on disk before the first run adopts the new file's hash over
+the old index. Seed/adoption/path-only moves never call Jina or reindex;
+hash and path are
 stored only after the indexer's read-back says `success`, so failed files are
 retried next run and never block siblings. PDFs over
 `pdf_parser.max_file_size_mb` are skipped inside `ingest_document` before the

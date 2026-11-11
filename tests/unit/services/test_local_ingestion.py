@@ -370,10 +370,10 @@ async def test_failed_file_keeps_no_hash_and_sibling_survives(tmp_path):
 
     assert [f["file"] for f in report["failed"]] == ["scientific/synthetic-population/a-bad.pdf"]
     assert report["ingested"] == ["b-good"]
-    # the failed file's row stays with an empty hash and zero chunks: nothing
-    # is deleted, the next run retries it through the adoption check
+    # the failed file's row stays with the retry sentinel (never an empty
+    # hash that seed/adoption could mistake for a complete index)
     assert "a-bad" in repo.papers
-    assert repo.papers["a-bad"].content_hash is None
+    assert repo.papers["a-bad"].content_hash == local.CONTENT_HASH_RETRY
     # the sibling kept its hash
     assert repo.papers["b-good"].content_hash == local.file_sha256(d / "b-good.md")
     assert indexing_service.index_papers_batch.await_count == 2
@@ -405,14 +405,70 @@ async def test_index_failure_row_stays_and_is_retried_next_run(tmp_path):
     deps, _, _ = build_deps(repo, index_side_effect=[{"statuses": ["failed"], "total_chunks_indexed": 0, "total_errors": 1}])
     first = await local.run_family_directory_ingestion(tmp_path, deps=deps)
     assert first["failed"]
-    # the row is kept with an empty hash: no delete, next run re-ingests it
+    # the row is kept with the retry sentinel: no delete, next run re-ingests
     assert "notes" in repo.papers
-    assert repo.papers["notes"].content_hash is None
+    assert repo.papers["notes"].content_hash == local.CONTENT_HASH_RETRY
 
     second, _, _ = await run(tmp_path, repo)  # default success
-    # empty hash + zero chunks -> adoption check fails -> revision path
-    assert second["revised"] == ["notes"]
+    # sentinel -> adoption is skipped -> re-ingested and reported as a retry
+    assert second["retried"] == ["notes"]
     assert repo.papers["notes"].content_hash == local.file_sha256(md)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("index_state", ["mixed_chunks", "failed_no_write", "failed"])
+async def test_new_file_incomplete_index_gets_retry_sentinel(tmp_path, index_state):
+    """A new file whose index write did not fully succeed gets the retry
+    sentinel: seed and adoption leave it alone and the next run re-ingests
+    it as a retry, never adopting the partial index."""
+    # ingest root contains data/ingest_pdfs so pdf_url carries the marker and
+    # the seed step would find the file if the hash were left empty.
+    root = tmp_path / "data" / "ingest_pdfs"
+    d = root / "scientific" / "synthetic-population"
+    d.mkdir(parents=True)
+    md = d / "notes.md"
+    md.write_text("retry me " * 30)
+    repo = FakeRepo()
+
+    deps, _, _ = build_deps(repo, index_status=index_state)
+    first = await local.run_family_directory_ingestion(root, deps=deps)
+
+    assert first["failed"]
+    paper = repo.papers["notes"]
+    assert paper.content_hash == local.CONTENT_HASH_RETRY
+    assert paper.source_path == "scientific/synthetic-population/notes.md"
+
+    # next run: the sentinel is not an empty hash, so neither the seed nor
+    # the adoption index check runs — the file is re-ingested as a retry
+    second, indexing_service, os_client = await run(root, repo, chunk_counts={"notes": 5})
+
+    assert second["retried"] == ["notes"]
+    assert second["adopted"] == [] and second["seeded"] == 0
+    assert os_client.count_calls == []
+    assert repo.papers["notes"].content_hash == local.file_sha256(md)
+    indexing_service.index_papers_batch.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_new_file_parse_error_leaves_no_row_and_retries_as_new(tmp_path):
+    """Parse errors happen before the upsert, so there is no row to mark:
+    the next run ingests the file as new, not as a retry."""
+    FakePDFParserService.reset()
+    d = domain_dir(tmp_path)
+    pdf = d / "bad.pdf"
+    pdf.write_bytes(b"%PDF-1.4 fake")
+    repo = FakeRepo()
+    parser_factory = FakePDFParserService.make(error=RuntimeError("docling exploded"))
+
+    first, _, _ = await run(tmp_path, repo, parser_factory=parser_factory)
+
+    assert first["failed"]
+    assert "bad" not in repo.papers  # no row, no sentinel
+
+    second, _, _ = await run(tmp_path, repo)  # default success
+    assert second["ingested"] == ["bad"]
+    assert second["retried"] == []
+    assert repo.papers["bad"].content_hash == local.file_sha256(pdf)
 
 
 @pytest.mark.asyncio
@@ -429,10 +485,14 @@ async def test_revision_failure_keeps_old_hash_and_retries(tmp_path):
     )
     first = await local.run_family_directory_ingestion(tmp_path, deps=deps)
     assert first["failed"]
-    assert repo.papers["notes"].content_hash == old_sha  # not marked done
+    # a failed revision keeps its real hash — never the retry sentinel —
+    # which already makes the next run retry it as a revision
+    assert repo.papers["notes"].content_hash == old_sha
+    assert repo.papers["notes"].content_hash != local.CONTENT_HASH_RETRY
 
     second, _, _ = await run(tmp_path, repo)
     assert second["revised"] == ["notes"]
+    assert second["retried"] == []
     assert repo.papers["notes"].content_hash == local.file_sha256(md)
 
 

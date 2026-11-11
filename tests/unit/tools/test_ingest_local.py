@@ -264,3 +264,78 @@ async def test_indexed_file_under_ingest_pdfs_records_hash_and_path(tmp_path, mo
     assert paper.content_hash == ingest_local.local_ingest.file_sha256(md)
     assert paper.source_path == "operational/irs-2025/p17.md"
     repo.update.assert_called_once_with(paper)
+
+
+def _mock_failed_index(monkeypatch, repo, index_state="failed"):
+    repo.upsert.return_value = SimpleNamespace(id="abc-123", domains=["irs-2025", "irs:p17"])
+    monkeypatch.setattr(ingest_local, "make_opensearch_client", lambda: MagicMock())
+    indexing_service = MagicMock()
+    indexing_service.index_papers_batch = AsyncMock(
+        return_value={"statuses": [index_state], "total_chunks_indexed": 0, "total_errors": 1}
+    )
+    monkeypatch.setattr(ingest_local, "make_hybrid_indexing_service", lambda: indexing_service)
+    return indexing_service
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "index_state,expected_status",
+    [("failed", "index_failed"), ("failed_no_write", "index_failed"), ("mixed_chunks", "chunks_mixtos")],
+)
+async def test_failed_index_under_ingest_pdfs_records_retry_sentinel(tmp_path, monkeypatch, index_state, expected_status):
+    """A CLI ingest inside data/ingest_pdfs/ that does not fully index stores
+    the retry sentinel so the DAG re-ingests it instead of adopting a
+    partial index."""
+    d = tmp_path / "data" / "ingest_pdfs" / "operational" / "irs-2025"
+    d.mkdir(parents=True)
+    md = d / "p17.md"
+    md.write_text("# Pub 17\n\n" + "lorem ipsum " * 40)
+    repo = _mock_storage(monkeypatch)
+    _mock_failed_index(monkeypatch, repo, index_state)
+    paper = SimpleNamespace(arxiv_id="irs:p17", content_hash=None)
+    repo.get_by_arxiv_id.return_value = paper
+
+    result = await ingest_local.parse_and_index(md, "irs:p17", "operational", ["irs-2025"], _ingest_args())
+
+    assert result["status"] == expected_status
+    assert paper.content_hash == ingest_local.local_ingest.CONTENT_HASH_RETRY
+    assert paper.source_path == "operational/irs-2025/p17.md"
+    repo.update.assert_called_once_with(paper)
+
+
+@pytest.mark.asyncio
+async def test_failed_index_keeps_existing_real_hash(tmp_path, monkeypatch):
+    """The sentinel only fills an empty hash: a failed re-ingest of an
+    already-hashed document keeps its real hash (it already retries as a
+    revision)."""
+    d = tmp_path / "data" / "ingest_pdfs" / "operational" / "irs-2025"
+    d.mkdir(parents=True)
+    md = d / "p17.md"
+    md.write_text("# Pub 17\n\n" + "lorem ipsum " * 40)
+    repo = _mock_storage(monkeypatch)
+    _mock_failed_index(monkeypatch, repo)
+    paper = SimpleNamespace(arxiv_id="irs:p17", content_hash="a" * 64)
+    repo.get_by_arxiv_id.return_value = paper
+
+    result = await ingest_local.parse_and_index(md, "irs:p17", "operational", ["irs-2025"], _ingest_args())
+
+    assert result["status"] == "index_failed"
+    assert paper.content_hash == "a" * 64
+    repo.update.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_failed_index_outside_ingest_pdfs_records_nothing(tmp_path, monkeypatch):
+    """Outside the data/ingest_pdfs tree the CLI records no file state at
+    all — not even the retry sentinel."""
+    md = tmp_path / "doc.md"
+    md.write_text("# Doc\n\n" + "lorem ipsum " * 40)
+    repo = _mock_storage(monkeypatch)
+    _mock_failed_index(monkeypatch, repo)
+    paper = SimpleNamespace(arxiv_id="doc", content_hash=None)
+    repo.get_by_arxiv_id.return_value = paper
+
+    result = await ingest_local.parse_and_index(md, "doc", "scientific", ["synthetic-population"], _ingest_args())
+
+    assert result["status"] == "index_failed"
+    repo.update.assert_not_called()

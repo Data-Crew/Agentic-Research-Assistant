@@ -261,10 +261,15 @@ async def parse_and_index(
         skip_index=args.skip_index,
         deps=deps,
     )
-    if result.get("status") == "indexed":
+    status = result.get("status")
+    if status == "indexed":
         # A hand-ingested file inside data/ingest_pdfs/ gets its hash/path
         # recorded so the family DAG does not re-embed it later.
         local_ingest.record_ingested_file_state(doc_path, doc_id, deps=deps)
+    elif status in {"chunks_mixtos", "index_failed"}:
+        # Same marker for a partial/failed index: the DAG re-ingests the file
+        # as a retry instead of adopting an incomplete index.
+        local_ingest.record_ingested_file_state(doc_path, doc_id, deps=deps, index_failed=True)
     return result
 
 

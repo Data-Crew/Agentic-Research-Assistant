@@ -88,18 +88,29 @@ Per run, per file:
 
 Adoption and seeding verify the index first: a read-only `count` query for the
 `arxiv_id` must return **more than zero chunks**. If the query fails the run
-reports a failure and does not adopt/seed. Residual case: a process that dies
-mid-bulk can leave a few chunks behind, and the row would then be adopted
-incompletely.
+reports a failure and does not adopt/seed. A chunk count cannot tell a
+complete index from a partial one — residual cases: a process that dies
+mid-bulk can leave a few chunks behind and the row would then be adopted
+incompletely, and an old empty-hash row whose file was *replaced* on disk
+before the first run is adopted with the new file's hash over the old
+index's chunks.
 
 Hash and path are written **only after the indexer's read-back says
-`success`**. `mixed_chunks`, `failed`, `failed_no_write` or a parse error leave
-the file unmarked so the next run retries it; a failed file never blocks its
+`success`**. When a *new* file's index write does not fully succeed
+(`mixed_chunks`, `failed`, `failed_no_write`, or an error after the upsert),
+its row gets the sentinel `content_hash = "retry"` plus its path — the seed
+and adoption only touch an *empty* hash, so they leave the sentinel alone and
+the next run re-ingests the file, reported as a **retry** rather than a
+revision. Without the sentinel a partial index could be adopted or seeded as
+if the document were complete. A failed *revision* keeps its old real hash,
+which already forces the same retry; a parse error leaves no row at all and
+the next run ingests the file as new. A failed file never blocks its
 siblings, but makes the task fail at the end. PDFs over
 `pdf_parser.max_file_size_mb` (20 MB default) are skipped before parsing —
 "salteado por tamaño" (`skipped_size`), no hash, task does not fail; the CLI
-reports the same status instead of a parse error. A failed new file keeps its
-row with an empty hash and is retried on the next run — nothing is deleted.
+reports the same status instead of a parse error. The CLI stores the same
+`"retry"` sentinel when a hand ingest under `data/ingest_pdfs/` ends in
+`chunks_mixtos`/`index_failed` and the row has no hash yet.
 
 **Seed step** (first thing each run, no Jina, no reindex): local rows with an
 empty hash get theirs computed from their stored `file://` pdf_url — but only

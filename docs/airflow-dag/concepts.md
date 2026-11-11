@@ -289,17 +289,29 @@ Each `papers` row stores `content_hash` (sha256 of the file) and
 5. **Same id + empty hash** (hand-ingested before hashes existed): **adopt** —
    store hash + path, no Jina, no reindex — but only when OpenSearch already
    holds chunks for that id. Zero chunks means the row was never successfully
-   indexed, so the file is re-ingested instead. (Residual case: a crash
-   mid-bulk can leave a few chunks, and the row would then be adopted
-   incompletely.)
+   indexed, so the file is re-ingested instead. (Residual cases: a crash
+   mid-bulk can leave a few chunks and the row would then be adopted
+   incompletely; and an old empty-hash row whose file was *replaced* on disk
+   before the first run is adopted with the new file's hash over the old
+   index's chunks.)
 6. **No row**: new file → parse, upsert, index.
 7. **Same id + different hash**: revision → re-ingest, update hash + path.
+   When the stored hash is the retry sentinel (below) the report calls it a
+   **retry** ("reintento"), not a revision.
 
 Hash and path are stored **only after the indexer's read-back says
-`success`**, so `mixed_chunks`, `failed`, `failed_no_write` or a parse error
-leave the file unmarked and the next run retries it — without blocking its
-siblings. A file that fails makes the task fail at the end (Airflow shows it);
-a retry re-embeds nothing already stored.
+`success`**. When a *new* file's index write does not fully succeed
+(`mixed_chunks`, `failed`, `failed_no_write`, or an error after the upsert),
+the row gets the sentinel `content_hash = "retry"` plus its path instead of
+an empty hash: the seed and adoption only touch an *empty* hash, so they
+leave the sentinel alone, the walk sees it differs from the file's sha256
+and re-ingests the file as a retry — a chunk count cannot tell a complete
+index from a partial one. A failed *revision* keeps its old real hash,
+which already forces the same retry. A parse error happens before the
+upsert, so no row exists and the next run ingests the file as new.
+`skipped_size` stores nothing. Failures never block siblings; any failed
+file makes the task fail at the end, and a retry re-embeds nothing already
+stored.
 
 PDFs larger than `pdf_parser.max_file_size_mb` (default 20 MB) are skipped
 **before** the parser runs — reported as "salteado por tamaño", no hash

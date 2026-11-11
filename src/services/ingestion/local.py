@@ -53,6 +53,15 @@ FAILING_RESULT_STATUSES = {"chunks_mixtos", "index_failed"}
 #: creating ``<ingest_root>/<profile>/`` and listing it here — no new pipeline.
 FAMILY_DIRECTORY_PROFILES: tuple[str, ...] = ("scientific", "operational")
 
+#: Sentinel stored in ``papers.content_hash`` when a brand-new file's index
+#: write did not fully succeed. It can never equal a sha256, so the seed and
+#: adoption (which only touch an empty hash) leave the row alone, while the
+#: directory walk sees it differs from the file's hash and re-ingests it —
+#: reported as a retry, not a revision. Without it, a partial index (e.g.
+#: ``mixed_chunks``) would leave an empty hash that the next run could adopt
+#: or seed as if the document were complete.
+CONTENT_HASH_RETRY = "retry"
+
 #: ``file://`` pdf_urls and filesystem paths that contain this tramo are
 #: resolved under the mounted ingest root: host paths and the container mount
 #: share it. The leading slash keeps "…/metadata/ingest_pdfs/…" from matching.
@@ -532,13 +541,22 @@ def source_path_under_ingest_root(path: Path) -> Optional[str]:
     return rel
 
 
-def record_ingested_file_state(doc_path: Path, doc_id: str, deps: Optional[IngestDeps] = None) -> Optional[str]:
+def record_ingested_file_state(
+    doc_path: Path,
+    doc_id: str,
+    deps: Optional[IngestDeps] = None,
+    *,
+    index_failed: bool = False,
+) -> Optional[str]:
     """Save ``content_hash``/``source_path`` for a file inside ``data/ingest_pdfs``.
 
     Called by the CLI after a successful index so a hand-ingested file that
-    lives in the family tree is not re-embedded by the directory DAG. Returns
-    the relative path stored, or None when the file is outside that tree (a
-    one-off ingest elsewhere keeps no file state).
+    lives in the family tree is not re-embedded by the directory DAG.
+    ``index_failed=True`` stores :data:`CONTENT_HASH_RETRY` instead, but only
+    when the row has no hash yet — a failed re-ingest of an already-hashed
+    document keeps its real hash, which already forces a revision retry.
+    Returns the relative path stored, or None when the file is outside that
+    tree (a one-off ingest elsewhere keeps no file state).
     """
     rel = source_path_under_ingest_root(doc_path)
     if rel is None:
@@ -550,7 +568,12 @@ def record_ingested_file_state(doc_path: Path, doc_id: str, deps: Optional[Inges
         paper = repo.get_by_arxiv_id(doc_id)
         if paper is None:
             return None
-        paper.content_hash = file_sha256(doc_path)
+        if index_failed:
+            if getattr(paper, "content_hash", None):
+                return None
+            paper.content_hash = CONTENT_HASH_RETRY
+        else:
+            paper.content_hash = file_sha256(doc_path)
         paper.source_path = rel
         repo.update(paper)
     return rel
@@ -572,6 +595,7 @@ def _empty_report(ingest_root: Path, profiles: Sequence[str]) -> dict:
         "skipped": [],
         "duplicates": [],
         "adopted": [],
+        "retried": [],
         "skipped_size": [],
         "failed": [],
         "noop": True,
@@ -693,7 +717,12 @@ async def _ingest_family_file(
             return
 
     is_new = paper is None
-    outcome = "ingested" if is_new else "revised"
+    if is_new:
+        outcome = "ingested"
+    elif getattr(paper, "content_hash", None) == CONTENT_HASH_RETRY:
+        outcome = "retried"  # sentinel from an earlier incomplete index
+    else:
+        outcome = "revised"
 
     try:
         result = await ingest_document(
@@ -722,9 +751,12 @@ async def _ingest_family_file(
             repo.update(stored)
         report[outcome].append(doc_id)
     else:
-        # Not done: no hash is stored, so the next run retries — as a new file
-        # when no row exists, or as a revision when the row kept its old hash
-        # (or stayed empty after a never-indexed ingest).
+        # Not done. A failed revision keeps its old hash — that hash already
+        # makes the next run retry it. A failed NEW file gets the retry
+        # sentinel instead of an empty hash: the seed and adoption only touch
+        # an empty hash, so without it a partial index (mixed_chunks) could be
+        # adopted or seeded as if the document were complete. skipped_size
+        # returned earlier and never reaches this branch.
         report["failed"].append(
             {
                 "file": entry.rel_path,
@@ -733,6 +765,12 @@ async def _ingest_family_file(
                 "error": result.get("error"),
             }
         )
+        if is_new:
+            stored = repo.get_by_arxiv_id(doc_id)
+            if stored is not None and not getattr(stored, "content_hash", None):
+                stored.content_hash = CONTENT_HASH_RETRY
+                stored.source_path = entry.rel_path
+                repo.update(stored)
 
 
 async def run_family_directory_ingestion(
@@ -794,6 +832,7 @@ async def run_family_directory_ingestion(
         [
             report["ingested"],
             report["revised"],
+            report["retried"],
             report["moved"],
             report["adopted"],
             report["seeded"],
@@ -813,6 +852,7 @@ def summarize_report(report: dict) -> str:
     parts = [
         f"ingested={len(report['ingested'])}",
         f"revised={len(report['revised'])}",
+        f"retried={len(report['retried'])}",
         f"moved={len(report['moved'])}",
         f"skipped={len(report['skipped'])}",
         f"duplicates={len(report['duplicates'])}",
