@@ -16,8 +16,17 @@ anything that calls Jina or writes to OpenSearch.
 
 ## Current state
 
-_Last updated: 2026-11-09 by Claude (review of Devin's branch). Previous
-update by Devin (implementation session) is kept below._
+_Last updated: 2026-11-11 by Claude. Previous updates are kept below._
+
+**Where we are (2026-11-11).** `feat/dgx-connection` is merged into `main`
+(PR #3, merge commit `eb37303`): the indexer fix (D-003/D-006), the recovery
+of the 219 papers, the local re-ingests, the `source` fill, the `cs-ai` page
+backfill and the Devin Review fixes are all on `main`. Airflow and the API run
+`main`. Next: three implementation tasks drafted by Grok and reviewed by
+Claude, run by Devin in separate git worktrees from `main` —
+`feat/family-ingestion-dag` (second DAG, per-family directories) and
+`feat/gradio-agentic-demo` in parallel, then `docs/operator-readme` last so it
+describes the merged tree. Audit: Grok against each prompt, then Claude.
 
 **Review (Claude, 2026-11-09).** The branch matches D-003/D-004/D-006 and the
 dry-run matches the measured state. One fix was applied on the same branch:
@@ -274,6 +283,27 @@ into `feat/dgx-connection` (PR #1, 2026-11-10) but **not into `main` yet**. From
 - ~~Re-ingest `ye-2009-ipu`, IRS and FAA documents one at a time with
   `ingest_local.py`, re-parsing the PDF~~ — done 2026-11-10, see "Local
   documents re-ingested" above.
+- **Follow-ups from the Devin CLI audit of `210064b` (2026-11-11, none
+  blocking; merged as part of PR #3).**
+  - *Telegram bot and the cache key.* `src/services/telegram/bot.py` bypasses
+    the LLM registry and always generates with `ollama/llama3.2:1b`, but its
+    `AskRequest` carries no `llm_backend`/`model`, so its cache entries are
+    keyed under the resolved default. Harmless today (`LLM_BACKEND=ollama`,
+    `OLLAMA_MODEL=llama3.2:1b`, bot enabled). **Before changing the default
+    backend or model**, route the bot through the registry (or at least key its
+    requests on what it really generates); otherwise API requests can be
+    served bot answers labelled with the wrong backend. Not new: before
+    `210064b` every default request shared the key `None/None`.
+  - *Backfill dry-run readability.* `format_plan_line` does not mark rows with
+    `page_check_failed`; only the summary lists them (first 10).
+  - *Cheaper path for "pages in Postgres, no paged chunk".* Such a paper goes
+    to `reparse` (download + parse + embed). Its stored sections already have
+    pages, so indexing from Postgres would be enough. None exists today.
+  - *Tests not covered:* `--no-dry-run` with `page_check_failed`, a missing
+    `statuses` key, and an `empty` index state counted as a failure.
+  - *Minor:* OpenSearch page counts run while the Postgres session is open;
+    `--index-delay` is skipped after a failed index; `sections_have_page` uses
+    truthiness (a page 0 would count as missing; PDFs are 1-based).
 
 ---
 
