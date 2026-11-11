@@ -10,7 +10,7 @@ families** — `scientific` and `operational`. Pick a family before picking file
 | Path | When | What runs |
 |---|---|---|
 | **Family directory** (`family_directory_ingestion` DAG) | Bulk / scheduled | Walks `data/ingest_pdfs/<profile>/<domain>/`, detects changes by sha256, parses + indexes only new/revised files. Mon & Thu 07:00 UTC. |
-| **CLI** (`tools/ingest_local.py`) | One-off file anywhere on disk | Same parse/upsert/index code (`src/services/ingestion/local.py`), manual `--profile`/`--domains`/`--doc-id`. |
+| **CLI** (`tools/ingest_local.py`) | One-off file anywhere on disk | Same parse/upsert/index code (`src/services/ingestion/local.py`), manual `--profile`/`--domains`/`--doc-id`. A successful ingest of a file under `data/ingest_pdfs/` also stores `content_hash` + `source_path`, so the DAG does not re-embed it. |
 
 The DAG is the path for the family directories; the CLI stays usable by hand.
 Both share one OpenSearch index and the `papers` table.
@@ -81,23 +81,33 @@ Per run, per file:
 | sha256 already stored under **another** id | Skip — "duplicado de X", no new row |
 | Same id + same hash + same path | Skip — nothing to do |
 | Same id + same hash + different path | Update `source_path` only (a move; no reindex) |
-| Same id + `source=local` + **empty hash** | **Adopt**: store hash + path, no Jina, no reindex |
+| Same id + `source=local` + **empty hash** + chunks in index | **Adopt**: store hash + path, no Jina, no reindex |
+| Same id + `source=local` + **empty hash** + **0 chunks** | Not adopted — the row was never indexed, so the file is re-ingested |
 | No row for the id | New → parse, upsert, index |
 | Same id + different hash | Revision → re-ingest, update hash + path |
+
+Adoption and seeding verify the index first: a read-only `count` query for the
+`arxiv_id` must return **more than zero chunks**. If the query fails the run
+reports a failure and does not adopt/seed. Residual case: a process that dies
+mid-bulk can leave a few chunks behind, and the row would then be adopted
+incompletely.
 
 Hash and path are written **only after the indexer's read-back says
 `success`**. `mixed_chunks`, `failed`, `failed_no_write` or a parse error leave
 the file unmarked so the next run retries it; a failed file never blocks its
 siblings, but makes the task fail at the end. PDFs over
 `pdf_parser.max_file_size_mb` (20 MB default) are skipped before parsing —
-"salteado por tamaño", no hash, task does not fail.
+"salteado por tamaño" (`skipped_size`), no hash, task does not fail; the CLI
+reports the same status instead of a parse error. A failed new file keeps its
+row with an empty hash and is retried on the next run — nothing is deleted.
 
 **Seed step** (first thing each run, no Jina, no reindex): local rows with an
 empty hash get theirs computed from their stored `file://` pdf_url — but only
-when the URL contains `data/ingest_pdfs/` (resolved under the container mount)
-and the file exists there. Missing file → "sin archivo", hash stays empty. A
-`file://` without that tramo is ignored. A stored hash is **never**
-overwritten or emptied.
+when the URL contains `data/ingest_pdfs/` (resolved under the container mount),
+the file exists there, **and the index already holds chunks for that id**.
+Zero chunks → the row was never indexed, so no hash is saved. Missing file →
+"sin archivo", hash stays empty. A `file://` without that tramo is ignored. A
+stored hash is **never** overwritten or emptied.
 
 ## Canonical demo files
 

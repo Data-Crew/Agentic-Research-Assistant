@@ -39,7 +39,6 @@ from src.services.pdf_parser.parser import PDFParserService
 
 logger = logging.getLogger(__name__)
 
-VALID_PROFILES = {"scientific", "operational"}
 OPERATIONAL_DOMAIN_PREFIXES = {"irs", "faa"}
 SUPPORTED_EXTENSIONS = {".pdf", ".md", ".yaml", ".yml"}
 
@@ -54,9 +53,10 @@ FAILING_RESULT_STATUSES = {"chunks_mixtos", "index_failed"}
 #: creating ``<ingest_root>/<profile>/`` and listing it here — no new pipeline.
 FAMILY_DIRECTORY_PROFILES: tuple[str, ...] = ("scientific", "operational")
 
-#: ``file://`` pdf_urls that contain this tramo are resolved under the mounted
-#: ingest root: host paths and the container mount share it.
-FILE_URL_INGEST_MARKER = "data/ingest_pdfs/"
+#: ``file://`` pdf_urls and filesystem paths that contain this tramo are
+#: resolved under the mounted ingest root: host paths and the container mount
+#: share it. The leading slash keeps "…/metadata/ingest_pdfs/…" from matching.
+FILE_URL_INGEST_MARKER = "/data/ingest_pdfs/"
 
 #: Versioned doc-id overrides, resolved relative to the repo (or Airflow home
 #: in the container, which mounts ./config at /opt/airflow/config).
@@ -291,6 +291,16 @@ async def ingest_document(
 
     if ext == ".pdf":
         settings = deps.get_settings()
+        # Size gate before the parser: docling returns None for an oversized
+        # PDF exactly like a failed parse, so the comparison happens here and
+        # both callers (CLI and DAG) share the same criterion.
+        if exceeds_max_file_size(doc_path, settings.pdf_parser.max_file_size_mb):
+            return {
+                "doc_id": doc_id,
+                "path": str(doc_path),
+                "status": "skipped_size",
+                "chunks_indexed": 0,
+            }
         parser = deps.pdf_parser_service(
             max_pages=resolve_max_pages(profile, max_pages),
             max_file_size_mb=settings.pdf_parser.max_file_size_mb,
@@ -505,6 +515,47 @@ def translate_file_url(pdf_url: Optional[str], ingest_root: Path) -> Optional[tu
     return candidate, rel_path.as_posix()
 
 
+def source_path_under_ingest_root(path: Path) -> Optional[str]:
+    """``<profile>/<domain>/<file>`` when ``path`` sits under a ``data/ingest_pdfs`` tree.
+
+    Works for host paths (``…/data/ingest_pdfs/operational/p596.pdf``) and for
+    the container mount (``/opt/airflow/data/ingest_pdfs/…``): only the tramo
+    after the marker is kept. Returns None for files outside that tree.
+    """
+    posix = Path(path).resolve().as_posix()
+    marker_at = posix.find(FILE_URL_INGEST_MARKER)
+    if marker_at == -1:
+        return None
+    rel = posix[marker_at + len(FILE_URL_INGEST_MARKER) :]
+    if not rel or ".." in rel.split("/"):
+        return None
+    return rel
+
+
+def record_ingested_file_state(doc_path: Path, doc_id: str, deps: Optional[IngestDeps] = None) -> Optional[str]:
+    """Save ``content_hash``/``source_path`` for a file inside ``data/ingest_pdfs``.
+
+    Called by the CLI after a successful index so a hand-ingested file that
+    lives in the family tree is not re-embedded by the directory DAG. Returns
+    the relative path stored, or None when the file is outside that tree (a
+    one-off ingest elsewhere keeps no file state).
+    """
+    rel = source_path_under_ingest_root(doc_path)
+    if rel is None:
+        return None
+    deps = deps or DEFAULT_DEPS
+    database = deps.make_database()
+    with database.get_session() as session:
+        repo = deps.paper_repository(session)
+        paper = repo.get_by_arxiv_id(doc_id)
+        if paper is None:
+            return None
+        paper.content_hash = file_sha256(doc_path)
+        paper.source_path = rel
+        repo.update(paper)
+    return rel
+
+
 # --- The run -----------------------------------------------------------------
 
 
@@ -527,14 +578,17 @@ def _empty_report(ingest_root: Path, profiles: Sequence[str]) -> dict:
     }
 
 
-def _seed_local_file_hashes(repo: PaperRepository, ingest_root: Path, report: dict) -> None:
+def _seed_local_file_hashes(repo: PaperRepository, ingest_root: Path, report: dict, os_client: Any) -> None:
     """Fill ``content_hash``/``source_path`` for legacy local rows.
 
     Runs before the directory walk, without Jina and without reindexing. Only
     rows with an empty hash are touched, and only when the file named by their
-    ``file://`` pdf_url exists under the ingest root. A stored hash is never
-    overwritten or emptied: ``pdf_url`` is not updated when a file moves, so a
-    seed that cannot find the old path must leave the hash alone.
+    ``file://`` pdf_url exists under the ingest root AND the index already
+    holds chunks for that ``arxiv_id`` — a row with zero chunks was never
+    successfully indexed, so its hash stays empty and the walk re-ingests it.
+    A stored hash is never overwritten or emptied: ``pdf_url`` is not updated
+    when a file moves, so a seed that cannot find the old path must leave the
+    hash alone.
     """
     for paper in repo.get_local_papers_missing_content_hash():
         try:
@@ -547,6 +601,18 @@ def _seed_local_file_hashes(repo: PaperRepository, ingest_root: Path, report: di
             if not candidate.is_file():
                 report["seed_missing"].append({"arxiv_id": paper.arxiv_id, "path": rel})
                 continue
+            chunks = os_client.count_chunks_by_arxiv_id(paper.arxiv_id)
+            if chunks is None:
+                report["failed"].append(
+                    {
+                        "arxiv_id": paper.arxiv_id,
+                        "stage": "seed_index_check",
+                        "error": "chunk count query failed; hash not seeded",
+                    }
+                )
+                continue
+            if chunks == 0:
+                continue  # never indexed: leave the hash empty for the walk to re-ingest
             paper.content_hash = file_sha256(candidate)
             paper.source_path = rel
             repo.update(paper)
@@ -563,6 +629,7 @@ async def _ingest_family_file(
     overrides: dict[str, str],
     deps: IngestDeps,
     report: dict,
+    os_client: Any,
 ) -> None:
     """Apply the per-file state machine and record the outcome in ``report``."""
     doc_id = resolve_doc_id(entry.path, entry.profile, entry.domain, overrides)
@@ -602,24 +669,31 @@ async def _ingest_family_file(
         return
 
     if paper is not None and not getattr(paper, "content_hash", None):
-        # Hand-ingested before hashes existed: adopt it. No Jina, no reindex;
-        # an empty hash is not a revision.
-        paper.content_hash = sha
-        paper.source_path = entry.rel_path
-        repo.update(paper)
-        report["adopted"].append(doc_id)
-        return
+        # Hand-ingested before hashes existed: adopt it — but only when the
+        # index already holds chunks for this id. Zero chunks means the row
+        # was never successfully indexed (failed manual ingest, a crash
+        # between upsert and hash save, or an old unindexed row): leave the
+        # hash empty and fall through to re-ingest it as a revision.
+        chunks = os_client.count_chunks_by_arxiv_id(doc_id)
+        if chunks is None:
+            report["failed"].append(
+                {
+                    "file": entry.rel_path,
+                    "doc_id": doc_id,
+                    "stage": "adoption_index_check",
+                    "error": "chunk count query failed; not adopting",
+                }
+            )
+            return
+        if chunks > 0:
+            paper.content_hash = sha
+            paper.source_path = entry.rel_path
+            repo.update(paper)
+            report["adopted"].append(doc_id)
+            return
 
     is_new = paper is None
     outcome = "ingested" if is_new else "revised"
-
-    # Size gate before the parser: docling returns None for an oversized PDF
-    # exactly like a failed parse, so the comparison happens here instead.
-    if entry.path.suffix.lower() == ".pdf":
-        max_mb = deps.get_settings().pdf_parser.max_file_size_mb
-        if exceeds_max_file_size(entry.path, max_mb):
-            report["skipped_size"].append(entry.rel_path)
-            return
 
     try:
         result = await ingest_document(
@@ -633,7 +707,12 @@ async def _ingest_family_file(
     except Exception as exc:
         result = {"status": "error", "error": str(exc)}
 
-    if result.get("status") == "indexed":
+    status = result.get("status")
+    if status == "skipped_size":
+        # Over pdf_parser.max_file_size_mb: reported, no hash, task does not fail.
+        report["skipped_size"].append(entry.rel_path)
+        return
+    if status == "indexed":
         # Hash and path are stored only after the indexer's read-back says
         # success, so a failure is retried by the next run.
         stored = repo.get_by_arxiv_id(doc_id)
@@ -643,14 +722,9 @@ async def _ingest_family_file(
             repo.update(stored)
         report[outcome].append(doc_id)
     else:
-        # Not done: no hash is stored, so the next run retries. A row this
-        # attempt created is removed so the empty-hash adoption step cannot
-        # mark a never-indexed document as done; a pre-existing row keeps its
-        # old hash and is retried as a revision.
-        if is_new:
-            orphan = repo.get_by_arxiv_id(doc_id)
-            if orphan is not None:
-                repo.delete(orphan)
+        # Not done: no hash is stored, so the next run retries — as a new file
+        # when no row exists, or as a revision when the row kept its old hash
+        # (or stayed empty after a never-indexed ingest).
         report["failed"].append(
             {
                 "file": entry.rel_path,
@@ -684,15 +758,31 @@ async def run_family_directory_ingestion(
         report["noop"] = False
         return report
 
-    overrides = load_doc_id_overrides(ids_file)
+    ids_path = Path(ids_file) if ids_file else default_ingest_ids_path()
+    if not ids_path.exists():
+        # Without the manifest every id would silently fall back to the
+        # derived one — exactly the duplication the file exists to prevent.
+        report["failed"].append(
+            {
+                "error": (
+                    f"doc id overrides not found: {ids_path} — the config mount is missing; "
+                    "recreate the container with: docker compose up -d airflow"
+                )
+            }
+        )
+        report["noop"] = False
+        return report
+    overrides = load_doc_id_overrides(ids_path)
+
     database = deps.make_database()
+    os_client = deps.make_opensearch_client()
     with database.get_session() as session:
         repo = deps.paper_repository(session)
-        _seed_local_file_hashes(repo, ingest_root, report)
+        _seed_local_file_hashes(repo, ingest_root, report, os_client)
         for entry in iter_family_files(ingest_root, profiles):
             report["files_seen"] += 1
             try:
-                await _ingest_family_file(repo, session, entry, overrides, deps, report)
+                await _ingest_family_file(repo, session, entry, overrides, deps, report, os_client)
             except Exception as exc:  # last resort: never lose the siblings
                 logger.error("Family ingest failed for %s: %s", entry.rel_path, exc)
                 report["failed"].append({"file": entry.rel_path, "error": str(exc)})

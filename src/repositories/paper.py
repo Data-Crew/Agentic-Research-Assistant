@@ -39,7 +39,7 @@ class PaperRepository:
         stmt = select(Paper).where(Paper.content_hash == content_hash)
         if exclude_arxiv_id is not None:
             stmt = stmt.where(Paper.arxiv_id != exclude_arxiv_id)
-        return self.session.scalar(stmt)
+        return self.session.scalars(stmt).first()
 
     def get_by_id(self, paper_id: UUID) -> Optional[Paper]:
         stmt = select(Paper).where(Paper.id == paper_id)
@@ -99,10 +99,6 @@ class PaperRepository:
         self.session.commit()
         self.session.refresh(paper)
         return paper
-
-    def delete(self, paper: Paper) -> None:
-        self.session.delete(paper)
-        self.session.commit()
 
     @staticmethod
     def _merge_domains(existing: list | None, incoming: list | None) -> list[str]:

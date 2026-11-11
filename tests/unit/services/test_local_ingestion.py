@@ -28,7 +28,6 @@ class FakeRepo:
     def __init__(self, papers=()):
         self.papers = {p.arxiv_id: p for p in papers}
         self.upsert_calls = []
-        self.deleted = []
 
     def get_by_arxiv_id(self, arxiv_id):
         return self.papers.get(arxiv_id)
@@ -62,10 +61,6 @@ class FakeRepo:
 
     def update(self, paper):
         return paper
-
-    def delete(self, paper):
-        self.deleted.append(paper.arxiv_id)
-        self.papers.pop(paper.arxiv_id, None)
 
 
 def make_paper(arxiv_id, *, source="local", content_hash=None, source_path=None, pdf_url="file:///nowhere/x.pdf"):
@@ -123,7 +118,32 @@ class FakePDFParserService:
         return factory
 
 
-def build_deps(repo, *, index_status="success", index_side_effect=None, settings=None, parser_factory=None):
+class FakeOpenSearchClient:
+    """Stand-in for OpenSearchClient: chunk counts + setup_indices spy."""
+
+    def __init__(self, counts=None, count_error=False):
+        self.counts = counts or {}
+        self.count_error = count_error
+        self.count_calls = []
+        self.setup_indices = MagicMock()
+
+    def count_chunks_by_arxiv_id(self, arxiv_id):
+        self.count_calls.append(arxiv_id)
+        if self.count_error:
+            return None  # same contract as the real client: None = read failed
+        return self.counts.get(arxiv_id, 0)
+
+
+def build_deps(
+    repo,
+    *,
+    index_status="success",
+    index_side_effect=None,
+    settings=None,
+    parser_factory=None,
+    chunk_counts=None,
+    count_error=False,
+):
     database = MagicMock()
     session = MagicMock()
     database.get_session.return_value.__enter__.return_value = session
@@ -139,7 +159,7 @@ def build_deps(repo, *, index_status="success", index_side_effect=None, settings
                 "total_errors": 0 if index_status == "success" else 1,
             }
         )
-    opensearch_client = MagicMock()
+    opensearch_client = FakeOpenSearchClient(counts=chunk_counts, count_error=count_error)
 
     deps = local.IngestDeps(
         make_database=lambda: database,
@@ -350,9 +370,10 @@ async def test_failed_file_keeps_no_hash_and_sibling_survives(tmp_path):
 
     assert [f["file"] for f in report["failed"]] == ["scientific/synthetic-population/a-bad.pdf"]
     assert report["ingested"] == ["b-good"]
-    # the failed file's row was removed so the next run retries it as new
-    assert "a-bad" not in repo.papers
-    assert repo.deleted == ["a-bad"]
+    # the failed file's row stays with an empty hash and zero chunks: nothing
+    # is deleted, the next run retries it through the adoption check
+    assert "a-bad" in repo.papers
+    assert repo.papers["a-bad"].content_hash is None
     # the sibling kept its hash
     assert repo.papers["b-good"].content_hash == local.file_sha256(d / "b-good.md")
     assert indexing_service.index_papers_batch.await_count == 2
@@ -371,11 +392,11 @@ async def test_parse_error_fails_file_without_row(tmp_path):
 
     assert [f.get("status") for f in report["failed"]] == ["parse_error"]
     assert report["ingested"] == ["good"]
-    assert "bad" not in repo.papers and repo.deleted == []
+    assert "bad" not in repo.papers
 
 
 @pytest.mark.asyncio
-async def test_index_failure_is_retried_next_run(tmp_path):
+async def test_index_failure_row_stays_and_is_retried_next_run(tmp_path):
     d = domain_dir(tmp_path)
     md = d / "notes.md"
     md.write_text("retry me " * 30)
@@ -383,10 +404,14 @@ async def test_index_failure_is_retried_next_run(tmp_path):
 
     deps, _, _ = build_deps(repo, index_side_effect=[{"statuses": ["failed"], "total_chunks_indexed": 0, "total_errors": 1}])
     first = await local.run_family_directory_ingestion(tmp_path, deps=deps)
-    assert first["failed"] and "notes" not in repo.papers
+    assert first["failed"]
+    # the row is kept with an empty hash: no delete, next run re-ingests it
+    assert "notes" in repo.papers
+    assert repo.papers["notes"].content_hash is None
 
     second, _, _ = await run(tmp_path, repo)  # default success
-    assert second["ingested"] == ["notes"]
+    # empty hash + zero chunks -> adoption check fails -> revision path
+    assert second["revised"] == ["notes"]
     assert repo.papers["notes"].content_hash == local.file_sha256(md)
 
 
@@ -405,7 +430,6 @@ async def test_revision_failure_keeps_old_hash_and_retries(tmp_path):
     first = await local.run_family_directory_ingestion(tmp_path, deps=deps)
     assert first["failed"]
     assert repo.papers["notes"].content_hash == old_sha  # not marked done
-    assert repo.deleted == []  # pre-existing row is kept for the revision retry
 
     second, _, _ = await run(tmp_path, repo)
     assert second["revised"] == ["notes"]
@@ -458,14 +482,54 @@ async def test_seed_fills_hash_from_host_file_url(tmp_path):
     )
     repo = FakeRepo([paper])
 
-    report, indexing_service, _ = await run(tmp_path, repo)
+    report, indexing_service, os_client = await run(tmp_path, repo, chunk_counts={"old-doc": 7})
 
     assert report["seeded"] == 1
     assert report["seed_missing"] == []
     assert paper.content_hash == sha
     assert paper.source_path == "loose/p596.pdf"
+    assert os_client.count_calls == ["old-doc"]
     indexing_service.index_papers_batch.assert_not_awaited()
     assert repo.upsert_calls == []
+
+
+@pytest.mark.asyncio
+async def test_seed_skips_row_with_zero_chunks(tmp_path):
+    """A local row whose index has no chunks was never indexed: no hash saved."""
+    loose = tmp_path / "loose"
+    loose.mkdir()
+    (loose / "p596.pdf").write_bytes(b"%PDF-1.4 fake")
+    paper = make_paper(
+        "old-doc",
+        pdf_url="file:///home/x/data/ingest_pdfs/loose/p596.pdf",
+    )
+    repo = FakeRepo([paper])
+
+    report, _, os_client = await run(tmp_path, repo)  # counts default to 0
+
+    assert report["seeded"] == 0
+    assert report["seed_missing"] == []
+    assert report["failed"] == []
+    assert paper.content_hash is None
+    assert os_client.count_calls == ["old-doc"]
+
+
+@pytest.mark.asyncio
+async def test_seed_index_check_failure_is_reported(tmp_path):
+    loose = tmp_path / "loose"
+    loose.mkdir()
+    (loose / "p596.pdf").write_bytes(b"%PDF-1.4 fake")
+    paper = make_paper(
+        "old-doc",
+        pdf_url="file:///home/x/data/ingest_pdfs/loose/p596.pdf",
+    )
+    repo = FakeRepo([paper])
+
+    report, _, _ = await run(tmp_path, repo, count_error=True)
+
+    assert report["seeded"] == 0
+    assert report["failed"] and report["failed"][0]["stage"] == "seed_index_check"
+    assert paper.content_hash is None
 
 
 @pytest.mark.asyncio
@@ -526,15 +590,50 @@ async def test_empty_hash_local_row_is_adopted(tmp_path):
     # Row exists from a manual ingest before hashes existed; config maps the id.
     repo = FakeRepo([make_paper("irs:p596-2025")])
 
-    report, indexing_service, _ = await run(tmp_path, repo)
+    report, indexing_service, os_client = await run(tmp_path, repo, chunk_counts={"irs:p596-2025": 12})
 
     assert report["adopted"] == ["irs:p596-2025"]
     paper = repo.papers["irs:p596-2025"]
     assert paper.content_hash == local.file_sha256(pdf)
     assert paper.source_path == "operational/irs-2025/p596.pdf"
+    assert os_client.count_calls == ["irs:p596-2025"]
     # adoption does not re-embed or rewrite the row
     indexing_service.index_papers_batch.assert_not_awaited()
     assert repo.upsert_calls == []
+
+
+@pytest.mark.asyncio
+async def test_empty_hash_row_with_zero_chunks_is_reingested(tmp_path):
+    """Empty hash + no chunks in the index -> not adopted, re-ingested."""
+    d = domain_dir(tmp_path, "operational", "irs-2025")
+    pdf = d / "p596.pdf"
+    pdf.write_bytes(b"%PDF-1.4 fake")
+    repo = FakeRepo([make_paper("irs:p596-2025")])
+
+    report, indexing_service, os_client = await run(tmp_path, repo)  # counts default to 0
+
+    assert report["adopted"] == []
+    assert report["revised"] == ["irs:p596-2025"]
+    paper = repo.papers["irs:p596-2025"]
+    assert paper.content_hash == local.file_sha256(pdf)
+    assert paper.source_path == "operational/irs-2025/p596.pdf"
+    assert os_client.count_calls == ["irs:p596-2025"]
+    indexing_service.index_papers_batch.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_adoption_index_check_failure_is_reported(tmp_path):
+    d = domain_dir(tmp_path, "operational", "irs-2025")
+    (d / "p596.pdf").write_bytes(b"%PDF-1.4 fake")
+    repo = FakeRepo([make_paper("irs:p596-2025")])
+
+    report, indexing_service, _ = await run(tmp_path, repo, count_error=True)
+
+    assert report["adopted"] == []
+    assert report["revised"] == [] and report["ingested"] == []
+    assert report["failed"] and report["failed"][0]["stage"] == "adoption_index_check"
+    assert repo.papers["irs:p596-2025"].content_hash is None
+    indexing_service.index_papers_batch.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -554,6 +653,22 @@ async def test_same_hash_new_path_is_moved_not_reindexed(tmp_path):
     assert paper.content_hash == sha  # untouched
     indexing_service.index_papers_batch.assert_not_awaited()
     assert repo.upsert_calls == []
+
+
+@pytest.mark.asyncio
+async def test_missing_ingest_ids_fails_run_without_processing(tmp_path):
+    d = domain_dir(tmp_path)
+    (d / "notes.md").write_text("content " * 30)
+    repo = FakeRepo()
+    deps, indexing_service, _ = build_deps(repo)
+
+    report = await local.run_family_directory_ingestion(tmp_path, ids_file=tmp_path / "missing.yaml", deps=deps)
+
+    assert report["files_seen"] == 0
+    assert report["noop"] is False
+    assert report["failed"] and "docker compose up -d airflow" in report["failed"][0]["error"]
+    assert repo.papers == {}
+    indexing_service.index_papers_batch.assert_not_awaited()
 
 
 @pytest.mark.asyncio

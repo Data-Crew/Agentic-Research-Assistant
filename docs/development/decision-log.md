@@ -21,7 +21,9 @@ _Last updated: 2026-11-11 by Devin. Previous updates are kept below._
 **Family directory DAG implemented (Devin, 2026-11-11, branch
 `feat/family-ingestion-dag`, not pushed).** Second ingestion DAG
 `family_directory_ingestion` (`0 7 * * 1,4`, `catchup=False`,
-`max_active_runs=1`) walks `data/ingest_pdfs/<profile>/<domain>/<file>` —
+`max_active_runs=1`, `retries=0` — the next scheduled run is the retry so a
+failing file is not re-embedded 3× per run) walks
+`data/ingest_pdfs/<profile>/<domain>/<file>` —
 `profile` is the family (`scientific`, `operational`), the immediate
 subdirectory is the domain tag. Change detection is the sha256 of the content
 plus the path relative to the ingest root, stored on the `papers` row in two
@@ -34,19 +36,29 @@ paper building, upsert and indexing (`setup_indices(force=False)`).
 `config/ingest_ids.yaml` maps `<profile>/<domain>/<file>` to a doc id and wins
 over `derive_doc_id` (seeded with `ye-2009-ipu`, `irs:p596-2025`,
 `irs:i1040sf-2025` so the DAG adopts the hand-ingested rows instead of
-duplicating them). A stored `file://` pdf_url containing `data/ingest_pdfs/`
-is resolved under the mounted root for the seed step; other `file://` URLs are
-ignored. Seed/adoption/path-only moves never call Jina or reindex; hash and
-path are stored only after the indexer's read-back says `success`, so failed
-files are retried next run and never block siblings. PDFs over
-`pdf_parser.max_file_size_mb` are skipped before the parser
-("salteado por tamaño"). `compose.yml` gained read-only mounts
+duplicating them); if the manifest is missing the run fails before
+processing. A stored `file://` pdf_url containing `data/ingest_pdfs/` is
+resolved under the mounted root for the seed step; other `file://` URLs are
+ignored. Seed/adoption require a read-only `count` of chunks for the
+`arxiv_id` in OpenSearch — zero chunks means the row was never indexed, so
+the file is re-ingested instead of adopted/seeded; a failed count is
+reported as a failure (residual case: a crash mid-bulk can leave some chunks
+and the row would be adopted incompletely). Failed new files keep their row
+with an empty hash — nothing is deleted — and the next run retries them.
+Seed/adoption/path-only moves never call Jina or reindex; hash and path are
+stored only after the indexer's read-back says `success`, so failed files are
+retried next run and never block siblings. PDFs over
+`pdf_parser.max_file_size_mb` are skipped inside `ingest_document` before the
+parser (`skipped_size`, reported by both DAG and CLI as a size skip, not a
+failure). The CLI saves `content_hash`/`source_path` after a successful
+index when the file is under `data/ingest_pdfs/`, so the DAG does not
+re-embed a manual ingest. `compose.yml` gained read-only mounts
 `./data/ingest_pdfs:/opt/airflow/data/ingest_pdfs:ro` and
-`./config:/opt/airflow/config:ro`; the container must be recreated by the
-owner (`docker compose up -d airflow`) before the DAG sees the files. 441 unit
-tests pass. **Not done / pending owner:** the additive columns are applied by
-`startup()` on next Airflow/API boot — no manual migration was run; the DAG
-has not been triggered.
+`./config:/opt/airflow/config:ro`; until the owner recreates the container
+(`docker compose up -d airflow`) the task fails with "ingest root not found".
+Full unit suite passes. **Not done / pending owner:** the additive columns
+are applied by `startup()` on next Airflow/API boot — no manual migration was
+run; the DAG has not been triggered.
 
 **Where we are (2026-11-11).** `feat/dgx-connection` is merged into `main`
 (PR #3, merge commit `eb37303`): the indexer fix (D-003/D-006), the recovery

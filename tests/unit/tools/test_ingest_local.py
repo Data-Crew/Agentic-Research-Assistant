@@ -77,6 +77,17 @@ def test_validate_args_allows_valid_scientific():
     ingest_local.validate_args(args)  # does not raise
 
 
+def test_profile_choices_come_from_family_directory_profiles(monkeypatch):
+    """The CLI --profile choices are the same list the directory DAG walks."""
+    assert ingest_local.FAMILY_DIRECTORY_PROFILES == ("scientific", "operational")
+    for profile in ingest_local.FAMILY_DIRECTORY_PROFILES:
+        monkeypatch.setattr(sys, "argv", ["ingest_local.py", "--profile", profile])
+        assert ingest_local.parse_args().profile == profile
+    monkeypatch.setattr(sys, "argv", ["ingest_local.py", "--profile", "bogus"])
+    with pytest.raises(SystemExit):
+        ingest_local.parse_args()
+
+
 def test_collect_files_include_and_exclude(tmp_path):
     d = tmp_path / "docs"
     d.mkdir()
@@ -200,3 +211,56 @@ async def test_indexed_status_comes_from_read_back_state(tmp_path, monkeypatch, 
 
     assert result["status"] == expected_status
     assert result["index_state"] == state
+
+
+@pytest.mark.asyncio
+async def test_oversized_pdf_returns_skipped_size(tmp_path, monkeypatch):
+    """The size gate lives in ingest_document: the CLI reports skipped_size,
+    not a parse error, and never touches the parser or the index."""
+    pdf = tmp_path / "big.pdf"
+    pdf.write_bytes(b"%PDF-1.4 " + b"x" * 100)
+    repo = _mock_storage(monkeypatch)
+    monkeypatch.setattr(
+        ingest_local,
+        "get_settings",
+        lambda: SimpleNamespace(
+            pdf_parser=SimpleNamespace(max_file_size_mb=0, max_pages=50, do_ocr=False, do_table_structure=True)
+        ),
+    )
+    monkeypatch.setattr(ingest_local, "make_opensearch_client", lambda: MagicMock())
+    indexing_service = MagicMock()
+    indexing_service.index_papers_batch = AsyncMock()
+    monkeypatch.setattr(ingest_local, "make_hybrid_indexing_service", lambda: indexing_service)
+
+    result = await ingest_local.parse_and_index(pdf, "big", "operational", ["irs-2025"], _ingest_args())
+
+    assert result["status"] == "skipped_size"
+    repo.upsert.assert_not_called()
+    indexing_service.index_papers_batch.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_indexed_file_under_ingest_pdfs_records_hash_and_path(tmp_path, monkeypatch):
+    """A successful CLI ingest inside data/ingest_pdfs/ stores content_hash and
+    source_path so the family DAG does not re-embed it."""
+    d = tmp_path / "data" / "ingest_pdfs" / "operational" / "irs-2025"
+    d.mkdir(parents=True)
+    md = d / "p17.md"
+    md.write_text("# Pub 17\n\n" + "lorem ipsum " * 40)
+    repo = _mock_storage(monkeypatch)
+    repo.upsert.return_value = SimpleNamespace(id="abc-123", domains=["irs-2025", "irs:p17"])
+    paper = SimpleNamespace(arxiv_id="irs:p17")
+    repo.get_by_arxiv_id.return_value = paper
+    monkeypatch.setattr(ingest_local, "make_opensearch_client", lambda: MagicMock())
+    indexing_service = MagicMock()
+    indexing_service.index_papers_batch = AsyncMock(
+        return_value={"statuses": ["success"], "total_chunks_indexed": 3, "total_errors": 0}
+    )
+    monkeypatch.setattr(ingest_local, "make_hybrid_indexing_service", lambda: indexing_service)
+
+    result = await ingest_local.parse_and_index(md, "irs:p17", "operational", ["irs-2025"], _ingest_args())
+
+    assert result["status"] == "indexed"
+    assert paper.content_hash == ingest_local.local_ingest.file_sha256(md)
+    assert paper.source_path == "operational/irs-2025/p17.md"
+    repo.update.assert_called_once_with(paper)

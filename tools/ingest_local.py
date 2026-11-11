@@ -15,7 +15,7 @@ Examples:
   # Scientific family (Ye 2009 IPU)
   uv run python tools/ingest_local.py \
     --profile scientific \
-    --pdf data/ingest_pdfs/scientific/Methodology_to_match_distributions_of_both_househo.pdf \
+    --pdf data/ingest_pdfs/scientific/synthetic-population/Methodology_to_match_distributions_of_both_househo.pdf \
     --domains synthetic-population \
     --doc-id ye-2009-ipu \
     --dry-run
@@ -23,7 +23,7 @@ Examples:
   # Operational family (IRS Pub 596)
   uv run python tools/ingest_local.py \
     --profile operational \
-    --pdf data/ingest_pdfs/operational/p596.pdf \
+    --pdf data/ingest_pdfs/operational/irs-2025/p596.pdf \
     --domains irs-2025 \
     --doc-id irs:p596-2025 \
     --dry-run
@@ -33,7 +33,7 @@ Examples:
   OPENSEARCH__HOST=http://localhost:9200 \
   uv run python tools/ingest_local.py \
     --profile operational \
-    --pdf data/ingest_pdfs/operational/p596.pdf \
+    --pdf data/ingest_pdfs/operational/irs-2025/p596.pdf \
     --domains irs-2025 \
     --doc-id irs:p596-2025
 """
@@ -53,14 +53,15 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from src.config import get_settings
 from src.db.factory import make_database
 from src.repositories.paper import PaperRepository
 from src.services.indexing.factory import make_hybrid_indexing_service
 from src.services.ingestion import local as local_ingest
 from src.services.ingestion.local import (
+    FAMILY_DIRECTORY_PROFILES,
     OPERATIONAL_DOMAIN_PREFIXES,
     SUPPORTED_EXTENSIONS,
-    VALID_PROFILES,
     derive_authors,
     derive_doc_id,
     failing_results,
@@ -70,6 +71,7 @@ from src.services.ingestion.local import (
     slugify,
 )
 from src.services.opensearch.factory import make_opensearch_client
+from src.services.pdf_parser.parser import PDFParserService
 
 logging.basicConfig(
     level=logging.INFO,
@@ -84,7 +86,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--profile",
-        choices=sorted(VALID_PROFILES),
+        choices=sorted(FAMILY_DIRECTORY_PROFILES),
         default=None,
         help="Profile family (required unless set in --manifest).",
     )
@@ -243,8 +245,10 @@ async def parse_and_index(
         paper_repository=PaperRepository,
         make_opensearch_client=make_opensearch_client,
         make_indexing_service=make_hybrid_indexing_service,
+        get_settings=get_settings,
+        pdf_parser_service=PDFParserService,
     )
-    return await local_ingest.ingest_document(
+    result = await local_ingest.ingest_document(
         doc_path,
         doc_id,
         profile,
@@ -257,6 +261,11 @@ async def parse_and_index(
         skip_index=args.skip_index,
         deps=deps,
     )
+    if result.get("status") == "indexed":
+        # A hand-ingested file inside data/ingest_pdfs/ gets its hash/path
+        # recorded so the family DAG does not re-embed it later.
+        local_ingest.record_ingested_file_state(doc_path, doc_id, deps=deps)
+    return result
 
 
 async def main() -> None:
@@ -296,12 +305,14 @@ async def main() -> None:
 
     indexed = [r for r in results if r["status"] == "indexed"]
     parse_skips = [r for r in results if r["status"] == "parse_failed_or_skipped"]
+    skipped_size = [r for r in results if r["status"] == "skipped_size"]
     print(
         {
             "profile": args.profile,
             "files": len(selected),
             "indexed": len(indexed),
             "parse_skips": len(parse_skips),
+            "skipped_size": len(skipped_size),
             "results": results,
         }
     )

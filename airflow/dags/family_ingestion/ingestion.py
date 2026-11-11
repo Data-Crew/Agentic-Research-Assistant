@@ -26,7 +26,9 @@ def ingest_family_directories(**context):
 
     Per-file failures are collected in the report, not raised mid-run, so one
     bad file never discards its siblings. The task fails at the end when
-    ``report["failed"]`` is non-empty so Airflow shows it. A retry is safe:
+    ``report["failed"]`` is non-empty so Airflow shows it. ``retries`` is 0:
+    the next scheduled run is the retry, and a file that always fails must not
+    be parsed and embedded three times per run. Either way a retry is safe:
     files whose hash was already stored (success or adoption) are skipped, so
     nothing already done is re-embedded.
     """

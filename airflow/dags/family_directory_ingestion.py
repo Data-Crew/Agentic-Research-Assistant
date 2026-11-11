@@ -7,7 +7,7 @@ Postgres, and only parses + indexes what is new or revised. Unchanged runs are
 a no-op: no parsing, no Jina calls, no OpenSearch writes.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from airflow import DAG
 from airflow.operators.python import PythonOperator
@@ -20,8 +20,7 @@ default_args = {
     "start_date": datetime(2026, 11, 11),
     "email_on_failure": False,
     "email_on_retry": False,
-    "retries": 2,
-    "retry_delay": timedelta(minutes=30),
+    "retries": 0,  # the next scheduled run is the retry; a failing file must not re-embed 3x per run
     "catchup": False,
 }
 

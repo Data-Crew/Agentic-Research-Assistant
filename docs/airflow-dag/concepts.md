@@ -263,7 +263,7 @@ data/ingest_pdfs/<profile>/<domain>/<file>
 | DAG id | `family_directory_ingestion` |
 | Schedule | `0 7 * * 1,4` — Mon & Thu **07:00 UTC** |
 | `max_active_runs` | `1` |
-| Retries | `2` × 30 minutes |
+| Retries | `0` — the next scheduled run is the retry (a failing file must not re-embed 3× per run) |
 | Catchup | `false` |
 | Tasks | single `ingest_family_directories` (`PythonOperator`) |
 
@@ -277,16 +277,21 @@ Each `papers` row stores `content_hash` (sha256 of the file) and
 `source_path` (path relative to the ingest root). Per file, per run:
 
 1. **Seed** (before walking): local rows with an empty hash get theirs from
-   their stored `file://` pdf_url — see below. Never overwrites an existing
-   hash.
+   their stored `file://` pdf_url — see below — but only when the index
+   already holds chunks for that id. Never overwrites an existing hash.
 2. **Doc id**: `config/ingest_ids.yaml` (`<profile>/<domain>/<file>` → id)
    wins; otherwise `derive_doc_id` (stable: same file → same `arxiv_id`).
+   If the manifest is missing the run fails before processing anything.
 3. **Duplicate**: another `arxiv_id` already stores this sha256 → skip,
    report "duplicado de X", no new row.
 4. **Same id + same hash**: skip; if only the folder changed, update
    `source_path` (a move, not a revision — no reindex).
 5. **Same id + empty hash** (hand-ingested before hashes existed): **adopt** —
-   store hash + path, no Jina, no reindex.
+   store hash + path, no Jina, no reindex — but only when OpenSearch already
+   holds chunks for that id. Zero chunks means the row was never successfully
+   indexed, so the file is re-ingested instead. (Residual case: a crash
+   mid-bulk can leave a few chunks, and the row would then be adopted
+   incompletely.)
 6. **No row**: new file → parse, upsert, index.
 7. **Same id + different hash**: revision → re-ingest, update hash + path.
 
@@ -332,5 +337,8 @@ Recreate the container so it sees the new mounts — **the owner runs this**:
 docker compose up -d airflow
 ```
 
-Until then the DAG sees an empty `/opt/airflow/data/ingest_pdfs` and reports a
-no-op (or "ingest root not found" if the mount is absent entirely).
+Until then the task **fails** with "ingest root not found" (the mount point
+does not exist in the container). The no-op case is different: the root
+exists and every file under `<profile>/<domain>/` is already ingested —
+nothing new or revised, so nothing is parsed, no Jina is called and
+OpenSearch is not written.
