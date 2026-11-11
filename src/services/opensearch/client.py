@@ -1,7 +1,7 @@
 """Unified OpenSearch client supporting both simple BM25 and hybrid search."""
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from opensearchpy import OpenSearch
 from src.config import Settings
@@ -65,6 +65,8 @@ class OpenSearchClient:
         results["hybrid_index"] = self._create_hybrid_index(force)
         results["domains_mapping"] = self._ensure_domains_mapping()
         results["pdf_url_mapping"] = self._ensure_pdf_url_mapping()
+        results["page_mapping"] = self._ensure_page_mapping()
+        results["source_mapping"] = self._ensure_source_mapping()
         results["rrf_pipeline"] = self._create_rrf_pipeline(force)
         return results
 
@@ -132,6 +134,53 @@ class OpenSearchClient:
             return True
         except Exception as e:
             logger.error(f"Error ensuring pdf_url mapping: {e}")
+            raise
+
+    def _ensure_page_mapping(self) -> bool:
+        """Add page_start / page_end integer fields to an existing index (idempotent).
+
+        The chunk mapping is strict, so these must exist before the indexer can
+        write a page range. Chunks indexed earlier keep no page: the document
+        has to be re-ingested for that.
+
+        :returns: True if the mapping was added, False if already present
+        """
+        try:
+            if not self.client.indices.exists(index=self.index_name):
+                return False
+            mapping = self.client.indices.get_mapping(index=self.index_name)
+            properties = mapping.get(self.index_name, {}).get("mappings", {}).get("properties", {})
+            missing = {
+                name: {"type": "integer"}
+                for name in ("page_start", "page_end")
+                if name not in properties
+            }
+            if not missing:
+                return False
+            self.client.indices.put_mapping(index=self.index_name, body={"properties": missing})
+            logger.info("Added %s mapping to %s", ", ".join(sorted(missing)), self.index_name)
+            return True
+        except Exception as e:
+            logger.error(f"Error ensuring page mapping: {e}")
+            raise
+
+    def _ensure_source_mapping(self) -> bool:
+        """Add the source keyword field to an existing index (idempotent)."""
+        try:
+            if not self.client.indices.exists(index=self.index_name):
+                return False
+            mapping = self.client.indices.get_mapping(index=self.index_name)
+            properties = mapping.get(self.index_name, {}).get("mappings", {}).get("properties", {})
+            if "source" in properties:
+                return False
+            self.client.indices.put_mapping(
+                index=self.index_name,
+                body={"properties": {"source": {"type": "keyword"}}},
+            )
+            logger.info("Added source keyword mapping to %s", self.index_name)
+            return True
+        except Exception as e:
+            logger.error(f"Error ensuring source mapping: {e}")
             raise
 
     def _create_rrf_pipeline(self, force: bool = False) -> bool:
@@ -418,6 +467,9 @@ class OpenSearchClient:
     def bulk_index_chunks(self, chunks: List[Dict[str, Any]]) -> Dict[str, int]:
         """Bulk index multiple chunks with embeddings.
 
+        Each chunk's ``chunk_data["chunk_id"]`` becomes the document ``_id``
+        (stable ``{arxiv_id}:{chunk_index}`` ids, D-003) and stays in ``_source``.
+
         :param chunks: List of dicts with 'chunk_data' and 'embedding'
         :returns: Statistics
         """
@@ -429,7 +481,7 @@ class OpenSearchClient:
                 chunk_data = chunk["chunk_data"].copy()
                 chunk_data["embedding"] = chunk["embedding"]
 
-                action = {"_index": self.index_name, "_source": chunk_data}
+                action = {"_index": self.index_name, "_id": chunk_data["chunk_id"], "_source": chunk_data}
                 actions.append(action)
 
             success, failed = helpers.bulk(self.client, actions, refresh=True)
@@ -439,6 +491,64 @@ class OpenSearchClient:
 
         except Exception as e:
             logger.error(f"Bulk chunk indexing error: {e}")
+            raise
+
+    def get_chunk_ids(self, arxiv_id: str) -> Optional[Set[str]]:
+        """List the current ``_id`` values of a paper's chunk documents.
+
+        Reads only ids (``_source`` is disabled, so no embedding is fetched).
+        Returns ``None`` when the query fails so callers can tell "read failed"
+        apart from "no chunks" (D-006: state is read, not inferred).
+
+        :param arxiv_id: ArXiv ID of the paper
+        :returns: Set of document ids, or None on error
+        """
+        from opensearchpy import helpers
+
+        try:
+            ids = set()
+            for hit in helpers.scan(
+                self.client,
+                index=self.index_name,
+                query={"query": {"term": {"arxiv_id": arxiv_id}}, "_source": False},
+            ):
+                ids.add(hit["_id"])
+            return ids
+        except Exception as e:
+            logger.error(f"Error listing chunk ids for paper {arxiv_id}: {e}")
+            return None
+
+    def delete_chunks_not_in(self, arxiv_id: str, keep_ids) -> int:
+        """Delete a paper's chunks whose ``_id`` is not in ``keep_ids``.
+
+        Removes old random-id documents and stale ``chunk_index >= n`` ids
+        after a complete bulk write. Unlike ``delete_paper_chunks`` this never
+        touches the ids being kept.
+
+        :param arxiv_id: ArXiv ID of the paper
+        :param keep_ids: Iterable of ``_id`` values to preserve
+        :returns: Number of documents deleted
+        :raises: Re-raises OpenSearch errors so the caller can classify by read
+        """
+        try:
+            response = self.client.delete_by_query(
+                index=self.index_name,
+                body={
+                    "query": {
+                        "bool": {
+                            "must": [{"term": {"arxiv_id": arxiv_id}}],
+                            "must_not": [{"ids": {"values": list(keep_ids)}}],
+                        }
+                    }
+                },
+                refresh=True,
+            )
+
+            deleted = response.get("deleted", 0)
+            logger.info(f"Deleted {deleted} stale chunks for paper {arxiv_id}")
+            return deleted
+        except Exception as e:
+            logger.error(f"Error deleting stale chunks for paper {arxiv_id}: {e}")
             raise
 
     def delete_paper_chunks(self, arxiv_id: str) -> bool:

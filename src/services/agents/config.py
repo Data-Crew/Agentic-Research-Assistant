@@ -1,7 +1,6 @@
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from pydantic import BaseModel, Field
-
 from src.config import Settings, get_settings
 
 
@@ -13,7 +12,9 @@ class GraphConfig(BaseModel):
 
     :param max_retrieval_attempts: Maximum number of retrieval attempts before fallback
     :param guardrail_threshold: Threshold score for guardrail validation (0-100)
-    :param model: Default model to use for LLM calls (e.g., "llama3.2:1b")
+    :param model: Optional default model id. Normally None so each request
+        resolves the model from its backend (OLLAMA_MODEL / DGX__MODEL); set it
+        to pin one model for every request this service serves.
     :param temperature: Temperature for LLM generation (0.0 = deterministic)
     :param top_k: Number of documents to retrieve from search
     :param use_hybrid: Whether to use hybrid search (BM25 + vector)
@@ -24,7 +25,7 @@ class GraphConfig(BaseModel):
 
     max_retrieval_attempts: int = 2
     guardrail_threshold: int = 60
-    model: str = "llama3.2:1b"
+    model: Optional[str] = None
     temperature: float = 0.0
     top_k: int = 3
     use_hybrid: bool = True

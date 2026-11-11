@@ -5,10 +5,10 @@ from typing import Dict, List, Optional
 from langchain_core.messages import HumanMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import tools_condition
-
+from src.schemas.api.citation import citations_from_dicts
 from src.services.embeddings.jina_client import JinaEmbeddingsClient
 from src.services.langfuse.client import LangfuseTracer
-from src.services.ollama.client import OllamaClient
+from src.services.llm.registry import LLMClientRegistry, ResolvedLLM
 from src.services.opensearch.client import OpenSearchClient
 
 from .config import GraphConfig
@@ -41,7 +41,7 @@ class AgenticRAGService:
     def __init__(
         self,
         opensearch_client: OpenSearchClient,
-        ollama_client: OllamaClient,
+        llm_registry: LLMClientRegistry,
         embeddings_client: JinaEmbeddingsClient,
         langfuse_tracer: Optional[LangfuseTracer] = None,
         graph_config: Optional[GraphConfig] = None,
@@ -49,19 +49,20 @@ class AgenticRAGService:
         """Initialize agentic RAG service.
 
         :param opensearch_client: Client for document search
-        :param ollama_client: Client for LLM generation
+        :param llm_registry: Registry resolving each request to a backend client
         :param embeddings_client: Client for embeddings
         :param langfuse_tracer: Optional Langfuse tracer
         :param graph_config: Configuration for graph execution
         """
         self.opensearch = opensearch_client
-        self.ollama = ollama_client
+        self.llm_registry = llm_registry
         self.embeddings = embeddings_client
         self.langfuse_tracer = langfuse_tracer
         self.graph_config = graph_config or GraphConfig()
 
         logger.info("Initializing AgenticRAGService with configuration:")
-        logger.info(f"  Model: {self.graph_config.model}")
+        logger.info(f"  Default backend: {llm_registry.default_backend.value}")
+        logger.info(f"  Model: {self.graph_config.model or '(per-request default)'}")
         logger.info(f"  Top-k: {self.graph_config.top_k}")
         logger.info(f"  Hybrid search: {self.graph_config.use_hybrid}")
         logger.info(f"  Max retrieval attempts: {self.graph_config.max_retrieval_attempts}")
@@ -159,20 +160,33 @@ class AgenticRAGService:
         use_hybrid: Optional[bool] = None,
         categories: Optional[List[str]] = None,
         domains: Optional[List[str]] = None,
+        llm_backend: Optional[str] = None,
     ) -> dict:
         """Ask a question using agentic RAG.
 
         :param query: User question
         :param user_id: User identifier for tracing
-        :param model: Optional model override
+        :param model: Optional model override, optionally ``backend/``-prefixed
         :param top_k: Optional retrieval size override
         :param use_hybrid: Optional hybrid search override
         :param categories: Optional arXiv category filters
         :param domains: Optional corpus domain tags / playbook ids
+        :param llm_backend: Optional generation backend ("ollama" or "dgx")
         :returns: Dictionary with answer, sources, reasoning steps, and metadata
         :raises ValueError: If query is empty
+        :raises LLMBackendError: If the requested backend is unknown or unconfigured
         """
-        model_to_use = model or self.graph_config.model
+        # Validate input before touching any backend
+        if not query or len(query.strip()) == 0:
+            logger.error("Empty query received")
+            raise ValueError("Query cannot be empty")
+
+        # Resolve the backend once; every node then uses this same client.
+        resolved = self.llm_registry.resolve(
+            model=model or self.graph_config.model,
+            llm_backend=llm_backend,
+        )
+        model_to_use = resolved.model
         top_k_to_use = top_k if top_k is not None else self.graph_config.top_k
         use_hybrid_to_use = use_hybrid if use_hybrid is not None else self.graph_config.use_hybrid
 
@@ -180,15 +194,11 @@ class AgenticRAGService:
         logger.info("Starting Agentic RAG Request")
         logger.info(f"Query: {query}")
         logger.info(f"User ID: {user_id}")
+        logger.info(f"Backend: {resolved.backend.value}")
         logger.info(f"Model: {model_to_use}")
         logger.info(f"Top-k: {top_k_to_use} hybrid={use_hybrid_to_use}")
         logger.info(f"Categories: {categories} domains: {domains}")
         logger.info("=" * 80)
-
-        # Validate input
-        if not query or len(query.strip()) == 0:
-            logger.error("Empty query received")
-            raise ValueError("Query cannot be empty")
 
         # Create trace if Langfuse is enabled (v3 SDK)
         trace = None
@@ -199,6 +209,7 @@ class AgenticRAGService:
                 "service": "agentic_rag",
                 "top_k": top_k_to_use,
                 "use_hybrid": use_hybrid_to_use,
+                "llm_backend": resolved.backend.value,
                 "model": model_to_use,
                 "categories": categories,
                 "domains": domains,
@@ -222,7 +233,7 @@ class AgenticRAGService:
                     logger.debug(f"Trace created: {trace_obj}")
                     return await self._run_workflow(
                         query,
-                        model_to_use,
+                        resolved,
                         user_id,
                         trace_obj,
                         top_k=top_k_to_use,
@@ -233,7 +244,7 @@ class AgenticRAGService:
             else:
                 return await self._run_workflow(
                     query,
-                    model_to_use,
+                    resolved,
                     user_id,
                     None,
                     top_k=top_k_to_use,
@@ -252,7 +263,7 @@ class AgenticRAGService:
     async def _run_workflow(
         self,
         query: str,
-        model_to_use: str,
+        resolved: ResolvedLLM,
         user_id: str,
         trace,
         top_k: int,
@@ -263,6 +274,7 @@ class AgenticRAGService:
         """Execute the workflow with the given trace context."""
         try:
             start_time = time.time()
+            model_to_use = resolved.model
 
             logger.info("Invoking LangGraph workflow")
 
@@ -283,13 +295,14 @@ class AgenticRAGService:
 
             # Runtime context (dependencies + per-request AskRequest fields)
             runtime_context = Context(
-                ollama_client=self.ollama,
+                llm_client=resolved.client,
                 opensearch_client=self.opensearch,
                 embeddings_client=self.embeddings,
                 langfuse_tracer=self.langfuse_tracer,
                 trace=trace,
                 langfuse_enabled=self.langfuse_tracer is not None and self.langfuse_tracer.client is not None,
                 model_name=model_to_use,
+                llm_backend=resolved.backend,
                 temperature=self.graph_config.temperature,
                 top_k=top_k,
                 use_hybrid=use_hybrid,
@@ -330,6 +343,7 @@ class AgenticRAGService:
             reasoning_steps = self._extract_reasoning_steps(result)
             metadata = result.get("metadata") or {}
             chunks_used = int(metadata.get("chunks_retrieved") or 0)
+            citations = citations_from_dicts(metadata.get("citations"))
             if chunks_used == 0 and sources:
                 # Fallback when older paths populate sources without chunks_retrieved
                 chunks_used = len(sources)
@@ -369,8 +383,11 @@ class AgenticRAGService:
                 "query": query,
                 "answer": answer,
                 "sources": sources,
+                "citations": citations,
                 "chunks_used": chunks_used,
                 "search_mode": "hybrid" if use_hybrid else "bm25",
+                "llm_backend": resolved.backend.value,
+                "model": model_to_use,
                 "reasoning_steps": reasoning_steps,
                 "retrieval_attempts": retrieval_attempts,
                 "rewritten_query": result.get("rewritten_query"),

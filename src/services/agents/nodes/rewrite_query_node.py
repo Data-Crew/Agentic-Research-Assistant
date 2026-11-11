@@ -5,6 +5,7 @@ from typing import Dict, List
 from langchain_core.messages import HumanMessage
 from langgraph.runtime import Runtime
 from pydantic import BaseModel, Field
+from src.services.llm.base import raise_if_backend_failure
 
 from ..context import Context
 from ..prompts import REWRITE_PROMPT
@@ -69,12 +70,12 @@ async def ainvoke_rewrite_query_step(
 
     # Use LLM to rewrite the query intelligently
     try:
-        # Create structured LLM for query rewriting
-        llm = runtime.context.ollama_client.get_langchain_model(
+        # Structured LLM from the backend resolved for this request
+        structured_llm = runtime.context.llm_client.get_structured_model(
             model=runtime.context.model_name,
+            schema=QueryRewriteOutput,
             temperature=0.3,  # Lower temperature for more focused rewriting
         )
-        structured_llm = llm.with_structured_output(QueryRewriteOutput)
 
         # Format prompt with original question
         prompt = REWRITE_PROMPT.format(question=original_question)
@@ -103,6 +104,7 @@ async def ainvoke_rewrite_query_step(
         logger.debug(f"Rewriting reasoning: {reasoning}")
 
     except Exception as e:
+        raise_if_backend_failure(e, f"{runtime.context.llm_backend.value}/{runtime.context.model_name}")
         logger.error(f"Failed to rewrite query using LLM: {e}")
         logger.warning("Falling back to simple keyword expansion")
         # Fallback to simple expansion if LLM fails

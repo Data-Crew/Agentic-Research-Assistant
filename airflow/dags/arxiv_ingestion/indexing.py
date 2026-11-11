@@ -24,7 +24,9 @@ async def _index_papers_with_chunks(papers):
                 "abstract": paper.abstract,
                 "categories": paper.categories,
                 "domains": getattr(paper, "domains", None) or [],
+                "source": getattr(paper, "source", None) or "",
                 "published_date": paper.published_date,
+                "pdf_url": paper.pdf_url,
                 "raw_text": paper.raw_text,
                 "sections": paper.sections,
             }
@@ -45,6 +47,13 @@ def index_papers_hybrid(**context):
     2. Chunks them into overlapping segments (600 words, 100 overlap)
     3. Generates embeddings using Jina AI
     4. Indexes chunks with embeddings into OpenSearch
+
+    Every paper in the batch is processed; the task fails at the end when any
+    paper ended in failed_no_write, mixed_chunks or failed. An Airflow retry
+    (retries: 2, defined in arxiv_paper_ingestion.py) re-embeds the whole
+    batch: the stable ``{arxiv_id}:{chunk_index}`` ids make it overwrite the
+    same documents instead of duplicating them, and the post-bulk delete
+    still drops whatever is left over, so a retry is idempotent (D-003).
     """
     try:
         database = make_database()
@@ -82,6 +91,15 @@ def index_papers_hybrid(**context):
 
             if ti:
                 ti.xcom_push(key="hybrid_index_stats", value=stats)
+
+            if stats.get("total_errors", 0) > 0:
+                raise RuntimeError(
+                    f"Hybrid indexing finished with {stats['total_errors']} paper error(s); "
+                    f"see hybrid_index_stats for per-state counts "
+                    f"(failed_no_write={stats.get('papers_failed_no_write', 0)}, "
+                    f"mixed={stats.get('papers_mixed_chunks', 0)}, "
+                    f"failed={stats.get('papers_failed', 0)})"
+                )
 
             return stats
 

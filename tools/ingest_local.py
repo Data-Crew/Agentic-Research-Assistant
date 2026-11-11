@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ingest local PDFs into a profile family (scientific or operational).
+"""Ingest local documents (PDF, Markdown, YAML) into a profile family (scientific or operational).
 
 This is a source, not a feature by itself. Each PDF is tagged with the corpus
 domain and a unique doc id, then stored in Postgres and indexed into the shared
@@ -10,7 +10,7 @@ Examples:
   # Scientific family (Ye 2009 IPU)
   uv run python tools/ingest_local.py \
     --profile scientific \
-    --pdf /home/federico/Downloads/Methodology_to_match_distributions_of_both_househo.pdf \
+    --pdf data/ingest_pdfs/scientific/Methodology_to_match_distributions_of_both_househo.pdf \
     --domains synthetic-population \
     --doc-id ye-2009-ipu \
     --dry-run
@@ -18,7 +18,7 @@ Examples:
   # Operational family (IRS Pub 596)
   uv run python tools/ingest_local.py \
     --profile operational \
-    --pdf /home/federico/Downloads/p596.pdf \
+    --pdf data/ingest_pdfs/operational/p596.pdf \
     --domains irs-2025 \
     --doc-id irs:p596-2025 \
     --dry-run
@@ -28,7 +28,7 @@ Examples:
   OPENSEARCH__HOST=http://localhost:9200 \
   uv run python tools/ingest_local.py \
     --profile operational \
-    --pdf /home/federico/Downloads/p596.pdf \
+    --pdf data/ingest_pdfs/operational/p596.pdf \
     --domains irs-2025 \
     --doc-id irs:p596-2025
 """
@@ -67,6 +67,29 @@ logger = logging.getLogger("ingest_local")
 
 VALID_PROFILES = {"scientific", "operational"}
 OPERATIONAL_DOMAIN_PREFIXES = {"irs", "faa"}
+SUPPORTED_EXTENSIONS = {".pdf", ".md", ".yaml", ".yml"}
+
+# Indexer read-back states (D-006) that count as a successful ingest.
+INDEX_STATE_TO_STATUS = {
+    "success": "indexed",
+    "mixed_chunks": "chunks_mixtos",
+}
+FAILING_RESULT_STATUSES = {"chunks_mixtos", "index_failed"}
+
+
+def index_result_status(state) -> str:
+    """Map the indexer's read-back state to this tool's result status.
+
+    Only ``success`` (the ids read back are exactly the new set) is "indexed";
+    anything else — including empty, failed and failed_no_write — is
+    "index_failed", and mixed chunks get their own status (D-003).
+    """
+    return INDEX_STATE_TO_STATUS.get(state, "index_failed")
+
+
+def failing_results(results: list) -> list:
+    """Results whose status means the ingest did not fully succeed."""
+    return [r for r in results if r.get("status") in FAILING_RESULT_STATUSES]
 
 
 def slugify(value: str) -> str:
@@ -108,7 +131,7 @@ def resolve_max_pages(profile: str, cli_override: Optional[int]) -> int:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Ingest local PDFs into a profile family (scientific or operational).",
+        description="Ingest local documents (.pdf, .md, .yaml, .yml) into a profile family.",
     )
     parser.add_argument(
         "--profile",
@@ -116,8 +139,8 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Profile family (required unless set in --manifest).",
     )
-    parser.add_argument("--dir", action="append", default=[], help="Directory to scan for PDFs (repeatable)")
-    parser.add_argument("--pdf", action="append", default=[], help="Single PDF file to ingest (repeatable)")
+    parser.add_argument("--dir", action="append", default=[], help="Directory to scan for ingestable files (repeatable)")
+    parser.add_argument("--pdf", action="append", default=[], help="Single file to ingest (.pdf, .md, .yaml, .yml; repeatable)")
     parser.add_argument(
         "--domains",
         action="extend",
@@ -204,13 +227,20 @@ def matches_pattern(name: str, patterns: list[str]) -> bool:
     return False
 
 
+def has_supported_extension(p: Path) -> bool:
+    return p.suffix.lower() in SUPPORTED_EXTENSIONS
+
+
 def collect_files(args: argparse.Namespace) -> list[tuple[Path, str]]:
     """Return (path, reason) pairs. reason is empty if selected, otherwise skip note."""
     candidates: list[Path] = []
     for pdf_arg in args.pdf:
         p = Path(pdf_arg)
         if not p.exists():
-            logger.warning("PDF not found: %s", p)
+            logger.warning("File not found: %s", p)
+            continue
+        if not has_supported_extension(p):
+            logger.warning("Unsupported file type: %s", p)
             continue
         candidates.append(p)
 
@@ -219,10 +249,11 @@ def collect_files(args: argparse.Namespace) -> list[tuple[Path, str]]:
         if not d.is_dir():
             logger.warning("Not a directory: %s", d)
             continue
-        if args.recursive:
-            candidates.extend(d.rglob("*.pdf"))
-        else:
-            candidates.extend(d.glob("*.pdf"))
+        for ext in SUPPORTED_EXTENSIONS:
+            if args.recursive:
+                candidates.extend(d.rglob(f"*{ext}"))
+            else:
+                candidates.extend(d.glob(f"*{ext}"))
 
     # Deduplicate while preserving order
     seen: set[Path] = set()
@@ -266,6 +297,68 @@ def first_substantial_paragraph(sections: list[dict]) -> str:
     return ""
 
 
+def parse_markdown(file_path: Path) -> dict:
+    """Parse a Markdown file into sections and raw text."""
+    text = file_path.read_text(encoding="utf-8")
+    # Split on headings (#, ##, ###) while keeping the heading line
+    pattern = re.compile(r"^(#{1,3}\s+.*)$", re.MULTILINE)
+    parts = pattern.split(text)
+
+    sections: list[dict] = []
+    if len(parts) == 1:
+        # No headings; whole file is one section
+        sections.append({"title": file_path.stem, "content": text.strip()})
+    else:
+        # parts[0] is front matter before first heading (may be empty)
+        if parts[0].strip():
+            sections.append({"title": "front matter", "content": parts[0].strip()})
+        for i in range(1, len(parts), 2):
+            heading = parts[i].strip()
+            content = parts[i + 1].strip() if i + 1 < len(parts) else ""
+            sections.append({"title": heading.lstrip("#").strip(), "content": content})
+
+    return {
+        "title": file_path.stem,
+        "authors": None,
+        "abstract": None,
+        "raw_text": text,
+        "sections": sections,
+        "references": [],
+        "parser_used": "markdown",
+        "parser_metadata": {},
+        "pdf_processed": True,
+        "pdf_processing_date": datetime.now(),
+    }
+
+
+def parse_yaml_file(file_path: Path) -> dict:
+    """Parse a YAML file as a single text block with optional front comments."""
+    text = file_path.read_text(encoding="utf-8")
+    sections = [{"title": file_path.stem, "content": text.strip()}]
+    return {
+        "title": file_path.stem,
+        "authors": None,
+        "abstract": None,
+        "raw_text": text,
+        "sections": sections,
+        "references": [],
+        "parser_used": "yaml",
+        "parser_metadata": {},
+        "pdf_processed": True,
+        "pdf_processing_date": datetime.now(),
+    }
+
+
+def parse_text_file(file_path: Path) -> dict:
+    """Dispatch to the right parser for .md / .yaml / .yml files."""
+    ext = file_path.suffix.lower()
+    if ext == ".md":
+        return parse_markdown(file_path)
+    if ext in {".yaml", ".yml"}:
+        return parse_yaml_file(file_path)
+    raise ValueError(f"Unsupported text file type: {ext}")
+
+
 def build_paper_dict(
     pdf_path: Path,
     doc_id: str,
@@ -302,6 +395,7 @@ def build_paper_dict(
         "domains": all_domains,
         "published_date": published_date,
         "pdf_url": pdf_path.resolve().as_uri(),
+        "source": "local",
         "raw_text": parsed.get("raw_text", ""),
         "sections": parsed.get("sections", []),
         "references": [],
@@ -313,54 +407,77 @@ def build_paper_dict(
 
 
 async def parse_and_index(
-    pdf_path: Path,
+    doc_path: Path,
     doc_id: str,
     profile: str,
     domains: list[str],
     args: argparse.Namespace,
 ) -> dict:
-    """Parse PDF, store to Postgres, and index to OpenSearch."""
-    settings = get_settings()
-    max_pages = resolve_max_pages(profile, args.max_pages)
-    parser = PDFParserService(
-        max_pages=max_pages,
-        max_file_size_mb=settings.pdf_parser.max_file_size_mb,
-        do_ocr=settings.pdf_parser.do_ocr,
-        do_table_structure=settings.pdf_parser.do_table_structure,
-    )
+    """Parse a document (PDF, Markdown, YAML), store to Postgres, and index to OpenSearch."""
+    ext = doc_path.suffix.lower()
 
-    try:
-        pdf_content = await parser.parse_pdf(pdf_path)
-    except Exception as exc:
-        logger.error("Parse error for %s: %s", pdf_path, exc)
+    if ext == ".pdf":
+        settings = get_settings()
+        max_pages = resolve_max_pages(profile, args.max_pages)
+        parser = PDFParserService(
+            max_pages=max_pages,
+            max_file_size_mb=settings.pdf_parser.max_file_size_mb,
+            do_ocr=settings.pdf_parser.do_ocr,
+            do_table_structure=settings.pdf_parser.do_table_structure,
+        )
+
+        try:
+            pdf_content = await parser.parse_pdf(doc_path)
+        except Exception as exc:
+            logger.error("Parse error for %s: %s", doc_path, exc)
+            return {
+                "doc_id": doc_id,
+                "path": str(doc_path),
+                "status": "parse_error",
+                "chunks_indexed": 0,
+            }
+        if not pdf_content:
+            return {
+                "doc_id": doc_id,
+                "path": str(doc_path),
+                "status": "parse_failed_or_skipped",
+                "chunks_indexed": 0,
+            }
+
+        parsed = {
+            "title": None,
+            "authors": None,
+            "abstract": None,
+            "raw_text": pdf_content.raw_text,
+            # model_dump() keeps page_start / page_end / blocks: hand-picking
+            # fields here silently dropped the page provenance before.
+            "sections": [s.model_dump() for s in pdf_content.sections],
+            "references": pdf_content.references or [],
+            "parser_used": pdf_content.parser_used.value if pdf_content.parser_used else None,
+            "parser_metadata": pdf_content.metadata or {},
+            "pdf_processed": True,
+            "pdf_processing_date": datetime.now(),
+        }
+    elif ext in {".md", ".yaml", ".yml"}:
+        try:
+            parsed = parse_text_file(doc_path)
+        except Exception as exc:
+            logger.error("Parse error for %s: %s", doc_path, exc)
+            return {
+                "doc_id": doc_id,
+                "path": str(doc_path),
+                "status": "parse_error",
+                "chunks_indexed": 0,
+            }
+    else:
         return {
             "doc_id": doc_id,
-            "path": str(pdf_path),
-            "status": "parse_error",
-            "chunks_indexed": 0,
-        }
-    if not pdf_content:
-        return {
-            "doc_id": doc_id,
-            "path": str(pdf_path),
-            "status": "parse_failed_or_skipped",
+            "path": str(doc_path),
+            "status": "unsupported_file_type",
             "chunks_indexed": 0,
         }
 
-    parsed = {
-        "title": None,
-        "authors": None,
-        "abstract": None,
-        "raw_text": pdf_content.raw_text,
-        "sections": [{"title": s.title, "content": s.content} for s in pdf_content.sections],
-        "references": pdf_content.references or [],
-        "parser_used": pdf_content.parser_used.value if pdf_content.parser_used else None,
-        "parser_metadata": pdf_content.metadata or {},
-        "pdf_processed": True,
-        "pdf_processing_date": datetime.now(),
-    }
-
-    paper_data = build_paper_dict(pdf_path, doc_id, profile, domains, parsed, args)
+    paper_data = build_paper_dict(doc_path, doc_id, profile, domains, parsed, args)
     paper_create = PaperCreate(**paper_data)
 
     database = make_database()
@@ -374,7 +491,7 @@ async def parse_and_index(
     if args.skip_index:
         return {
             "doc_id": doc_id,
-            "path": str(pdf_path),
+            "path": str(doc_path),
             "status": "stored_only",
             "chunks_indexed": 0,
         }
@@ -385,10 +502,13 @@ async def parse_and_index(
     indexing_service = make_hybrid_indexing_service()
     stats = await indexing_service.index_papers_batch(papers=[paper_data], replace_existing=True)
 
+    # Single-paper batch: the last (only) read-back state decides the status.
+    state = (stats.get("statuses") or [None])[-1]
     return {
         "doc_id": doc_id,
-        "path": str(pdf_path),
-        "status": "indexed",
+        "path": str(doc_path),
+        "status": index_result_status(state),
+        "index_state": state,
         "chunks_indexed": stats.get("total_chunks_indexed", 0),
     }
 
@@ -400,7 +520,7 @@ async def main() -> None:
 
     file_rows = collect_files(args)
     if not file_rows:
-        print("No PDF files selected.")
+        print("No supported files selected.")
         return
 
     selected = [p for p, reason in file_rows if not reason]
@@ -417,7 +537,7 @@ async def main() -> None:
         return
 
     if len(selected) > 1 and args.doc_id:
-        raise SystemExit("--doc-id is only valid when ingesting a single PDF.")
+        raise SystemExit("--doc-id is only valid when ingesting a single file.")
 
     results = []
     for p, reason in file_rows:
@@ -437,6 +557,9 @@ async def main() -> None:
         "parse_skips": len(parse_skips),
         "results": results,
     })
+
+    if failing_results(results):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

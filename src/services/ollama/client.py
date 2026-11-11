@@ -5,9 +5,8 @@ from typing import Any, Dict, List, Optional
 import httpx
 from src.config import Settings
 from src.exceptions import OllamaConnectionError, OllamaException, OllamaTimeoutError
-from src.schemas.ollama import RAGResponse
+from src.services.llm.base import build_plain_rag_payload
 from src.services.ollama.prompts import RAGPromptBuilder, ResponseParser
-from src.services.source_resolver import resolve_pdf_source
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +33,15 @@ class OllamaClient:
             temperature=temperature,
             base_url=self.base_url,
         )
+
+    def get_structured_model(self, model: str, schema, temperature: float = 0.0):
+        """Return a LangChain model bound to this host that emits ``schema``.
+
+        Used by agentic RAG nodes that need structured output (guardrail,
+        grade, rewrite).
+        """
+        llm = self.get_langchain_model(model=model, temperature=temperature)
+        return llm.with_structured_output(schema)
 
     async def health_check(self) -> Dict[str, Any]:
         """
@@ -258,29 +266,8 @@ class OllamaClient:
                     logger.debug(f"Parsed response: {parsed_response}")
                     return parsed_response
                 else:
-                    # For plain text response, build simple response structure
-                    sources = []
-                    seen = set()
-                    for chunk in chunks:
-                        arxiv_id = chunk.get("arxiv_id")
-                        if arxiv_id:
-                            source = resolve_pdf_source(
-                                arxiv_id,
-                                pdf_url=chunk.get("pdf_url", ""),
-                                title=chunk.get("title", ""),
-                            )
-                            if source and source not in seen:
-                                sources.append(source)
-                                seen.add(source)
-
-                    citations = list(set(chunk.get("arxiv_id") for chunk in chunks if chunk.get("arxiv_id")))
-
-                    return {
-                        "answer": answer_text,
-                        "sources": sources,
-                        "confidence": "medium",
-                        "citations": citations[:5],
-                    }
+                    # Shared with the DGX backend so /ask sees one payload shape
+                    return build_plain_rag_payload(answer_text, chunks)
             else:
                 raise OllamaException("No response generated from Ollama")
 

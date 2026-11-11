@@ -3,6 +3,8 @@ import time
 from typing import Dict
 
 from langgraph.runtime import Runtime
+from src.exceptions import LLMException
+from src.services.llm.base import raise_if_backend_failure
 
 from ..context import Context
 from ..models import GradeDocuments, GradingResult
@@ -88,18 +90,18 @@ async def ainvoke_grade_documents_step(
             question=question,
         )
 
-        # Get LLM from runtime context
-        llm = runtime.context.ollama_client.get_langchain_model(
+        # Structured LLM from the backend resolved for this request
+        structured_llm = runtime.context.llm_client.get_structured_model(
             model=runtime.context.model_name,
+            schema=GradeDocuments,
             temperature=0.0,
         )
-
-        # Create structured output LLM for grading
-        structured_llm = llm.with_structured_output(GradeDocuments)
 
         # Invoke LLM grading
         logger.info("Invoking LLM for document grading")
         grading_response = await structured_llm.ainvoke(grading_prompt)
+        if grading_response is None:
+            raise LLMException("The model returned no relevance grade")
 
         is_relevant = grading_response.binary_score == "yes"
         score = 1.0 if is_relevant else 0.0
@@ -115,6 +117,7 @@ async def ainvoke_grade_documents_step(
         )
 
     except Exception as e:
+        raise_if_backend_failure(e, f"{runtime.context.llm_backend.value}/{runtime.context.model_name}")
         logger.error(f"LLM grading failed: {e}, falling back to heuristic")
         # Fallback to simple heuristic if LLM fails
         is_relevant = len(context.strip()) > 50

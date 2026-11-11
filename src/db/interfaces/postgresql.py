@@ -56,6 +56,7 @@ class PostgreSQLDatabase(BaseDatabase):
 
             # Lightweight additive migrations (create_all does not ALTER existing tables)
             self._ensure_papers_domains_column()
+            self._ensure_papers_source_column()
 
             # Check if any new tables were created
             updated_tables = inspector.get_table_names()
@@ -88,6 +89,35 @@ class PostgreSQLDatabase(BaseDatabase):
         with self.engine.begin() as conn:
             conn.execute(text("ALTER TABLE papers ADD COLUMN domains JSON NOT NULL DEFAULT '[]'::json"))
         logger.info("Added papers.domains column for corpus niche tags")
+
+    def _ensure_papers_source_column(self) -> None:
+        """Add papers.source and fill only rows that do not have one yet.
+
+        arXiv URLs become ``arxiv``. Every other URL, including ``file://``,
+        becomes ``local``. A source that is already set is left alone.
+        """
+        assert self.engine is not None
+        inspector = inspect(self.engine)
+        if "papers" not in inspector.get_table_names():
+            return
+        column_names = {col["name"] for col in inspector.get_columns("papers")}
+        if "source" not in column_names:
+            with self.engine.begin() as conn:
+                conn.execute(text("ALTER TABLE papers ADD COLUMN source VARCHAR"))
+            logger.info("Added papers.source column")
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE papers SET source = 'arxiv' "
+                    "WHERE source IS NULL AND pdf_url ILIKE '%arxiv.org%'"
+                )
+            )
+            conn.execute(
+                text(
+                    "UPDATE papers SET source = 'local' "
+                    "WHERE source IS NULL AND (pdf_url IS NULL OR pdf_url NOT ILIKE '%arxiv.org%')"
+                )
+            )
 
     def teardown(self) -> None:
         """Close the database connection."""

@@ -2,6 +2,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException
 from src.dependencies import EmbeddingsDep, OpenSearchDep
+from src.schemas.api.citation import read_section, truncate_snippet
 from src.schemas.api.search import HybridSearchRequest, SearchHit, SearchResponse
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,9 @@ async def hybrid_search(
 
         hits = []
         for hit in results.get("hits", []):
+            # The indexer stores the heading as section_title; read_section
+            # accepts either name so the section cannot be lost in transit.
+            section = read_section(hit)
             hits.append(
                 SearchHit(
                     arxiv_id=hit.get("arxiv_id", ""),
@@ -57,7 +61,11 @@ async def hybrid_search(
                     highlights=hit.get("highlights"),
                     chunk_text=hit.get("chunk_text"),
                     chunk_id=hit.get("chunk_id"),
-                    section_name=hit.get("section_name"),
+                    section=section,
+                    page_start=hit.get("page_start"),
+                    page_end=hit.get("page_end"),
+                    snippet=truncate_snippet(hit.get("chunk_text") or ""),
+                    section_name=section or None,
                 )
             )
 

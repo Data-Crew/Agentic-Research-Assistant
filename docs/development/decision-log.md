@@ -1,0 +1,424 @@
+# Decision log
+
+Shared memory for every agent and session working on this repo (Claude, Grok,
+Devin, or the owner). Read this before changing indexing, ingestion, or
+anything that calls Jina or writes to OpenSearch.
+
+**Rules**
+
+- Update **Current state** when you finish a task, even if nothing else changed.
+- **Decisions** and **Incidents** are append-only, newest first. To reverse a
+  decision, add a new entry that supersedes it; do not edit the old one.
+- Every number here says when and how it was measured. Re-measure before
+  acting on it.
+
+---
+
+## Current state
+
+_Last updated: 2026-11-09 by Claude (review of Devin's branch). Previous
+update by Devin (implementation session) is kept below._
+
+**Review (Claude, 2026-11-09).** The branch matches D-003/D-004/D-006 and the
+dry-run matches the measured state. One fix was applied on the same branch:
+a chunker error, or a bad field while building the chunk documents, used to
+raise out of `index_papers_batch` and stop the DAG batch at that paper. Now
+the chunker error is `failed` (no I/O, no tokens), the document-building error
+is classified by reading ids back (tokens reported), and `index_papers_batch`
+catches any unexpected per-paper error as `failed` and keeps going. 3 tests
+added (347 unit tests pass). The known blind spot of id-based classification
+(re-index of an already-complete paper whose bulk writes nothing reads as
+success with old text) is documented in `_classify_state`.
+
+**Paid test run (Claude, 2026-11-09, approved by owner).**
+`tools/reindex_missing_chunks.py --limit 5 --no-dry-run` on
+`fix/indexer-stable-ids`: 5/5 `success`, 93 chunks, all with `page_start`,
+85,114 tokens (915 per chunk on average, range 734–1,058). Verified in
+OpenSearch: every chunk has a stable id and `source=arxiv`; index now holds
+6,150 chunks from 197 papers. Expected Jina balance afterwards: ~999,714,121.
+Next: PR `fix/indexer-stable-ids` → `feat/dgx-connection`, then the remaining
+214 papers in batches.
+
+**Exit code fix (Claude, 2026-11-10, branch `fix/reindex-exit-on-unread`).**
+Devin Review flagged that a paper whose chunk ids could not be read lands in
+`error`, is never selected, and the script still exited 0. Now the script
+indexes the readable papers as before but exits 1 (dry-run included) and
+prints `unread: N paper(s) ...` when any paper is in `error`. 3 tests added
+(350 unit tests pass). Read-only dry-run on 2026-11-10:
+`to_index=214 already_recovered=7 skip_has_chunks=192 skip_no_text=22 error=0`
+(exit 0). The 7 recovered are the 5 from the paid test plus 2 papers the DAG
+indexed on 2026-11-10 with the new indexer (stable ids, complete); the DAG
+also stored 1 paper without text. Postgres now holds 435 papers.
+
+**Recovery complete (Claude, 2026-11-10, approved by owner).** The 214
+remaining papers were indexed from `feat/dgx-connection` in four batches
+(`--limit 50` ×3, then `--limit 64`): 214/214 `success`, no failure, no mixed
+chunks, exit 0 every time.
+
+| Batch | Papers | Chunks | With page | Tokens | Tokens/chunk |
+|---|---|---|---|---|---|
+| Test (2026-11-09) | 5 | 93 | 93 | 85,114 | 915 |
+| 1 | 50 | 1,917 | 1,917 | 2,079,439 | 1,085 |
+| 2 | 50 | 1,741 | 1,741 | 1,710,122 | 982 |
+| 3 | 50 | 1,396 | 1,396 | 1,384,342 | 992 |
+| 4 | 64 | 1,970 | 1,193 | 1,884,366 | 957 |
+| **Total** | **219** | **7,117** | **6,340** | **7,143,383** | **~1,004** |
+
+After the last batch (read-only checks): OpenSearch holds 13,235 chunks from
+413 papers, none without `embedding`; dry-run gives `to_index=0
+already_recovered=221 skip_has_chunks=192 skip_no_text=22 error=0`. Expected
+Jina balance ~992.66M (999,799,235 minus the runs above, minus DAG usage).
+
+24 papers in batch 4 (all arXiv `2606.*`, 777 chunks) were indexed **without
+`page_start`**: their sections in Postgres have no page data. They are
+searchable, but their passages are left out of `citations`. Chunks without
+`page_start` are now 1,129 (352 before + 777).
+
+**Source filled (Claude, 2026-11-10, approved by owner).** The 45 papers whose
+chunks had an empty `source` (1,317 chunks: 40 `arxiv`, 5 `local`) got the value
+stored in Postgres through one `_update_by_query` per paper, filtered to chunks
+without `arxiv`/`local`. No Jina call. The index keeps embeddings in `_source`
+(no `_source` excludes), so vectors survive the rewrite; checked per paper:
+same chunk count, every chunk still has a 1,024-dim `embedding`, and a kNN
+query with a chunk's own vector returns that chunk first. Pilot on
+`ye-2009-ipu`, then the other 44: 45/45 OK. Index now: 13,235 chunks,
+`arxiv` 13,115, `local` 120, none without `source` or `embedding`.
+
+**Local documents re-ingested (Claude, 2026-11-10, approved by owner).** With
+`tools/ingest_local.py` and the fixed indexer, one at a time, passing
+`--title` so the stored title is not replaced by the file name:
+
+| Doc | Chunks | With page | Pages | Tokens |
+|---|---|---|---|---|
+| `ye-2009-ipu` | 25 | 25 | 2–20 | 25,250 |
+| `irs:p596-2025` | 54 | 54 | 2–37 | 40,327 |
+
+Both `success`, stable ids, `source=local`, titles and domains kept.
+`irs:i1040sf-2025` already had pages (33/33). The two FAA docs are YAML and
+Markdown: they have no pages, so re-ingesting them adds nothing; their
+`source` was fixed by the update above.
+
+**Page backfill dry-run (2026-11-10, read-only).** `tools/backfill_pages.py
+--domains cs-ai` plans `reparse=48 skip_has_pages=16`: the `2606.*` papers
+without pages plus papers without text whose original parse failed
+(`pdf_processed=false`, "PDF processing not available or failed").
+
+**Page backfill test (Claude, 2026-11-11, approved by owner).**
+`backfill_pages.py --domains cs-ai --limit 5 --no-dry-run`: 1 indexed, 4
+skipped. `2606.06492v1` went from 0 to 55/55 chunks with `page_start` (pages
+1–26, 53,648 tokens, 975/chunk); its stable ids matched the recovery's, so the
+post-bulk delete removed 0 chunks. The 4 skipped are papers without text whose
+PDF exceeds `PDF_PARSER__MAX_FILE_SIZE_MB=20` (21.7–47.1 MB): this is why they
+never had text. The size check runs before embedding, so they cost no tokens
+and stayed as they were. The rest of `cs-ai` was then started without
+`--limit` (large PDFs skip the same way).
+
+**Page backfill, rest of `cs-ai` (Claude, 2026-11-11).** 42 indexed, 5 skipped
+(PDF > 20 MB), 0 failed, 0 mixed chunks, exit 0. All 42 papers now have
+`page_start` on every chunk: 1,457 chunks, 1,334,476 tokens (915/chunk).
+Some of them were papers without text whose earlier parse had failed for a
+reason other than size; they are now searchable. After the run (read-only
+checks): OpenSearch 13,914 chunks from 428 papers, none without `embedding`
+or `source`; chunks without `page_start` dropped from 1,129 to **8**, all in
+the two FAA YAML/Markdown docs (no pages by nature). Postgres holds 442
+papers (the DAG keeps adding), 14 without text. Recovery dry-run:
+`to_index=0 skip_no_text=14 error=0`. Jina spend since the top-up, all runs
+in this log: ~8.6M tokens (expected balance ~991.2M).
+
+**Devin Review fixes before merging to `main` (Claude, 2026-11-11).** Three
+flags on the `feat/dgx-connection` → `main` PR:
+
+1. *Fixed.* `tools/backfill_pages.py` ignored the indexer's returned state
+   (it reports failures in stats since D-003/D-006, it does not raise) and
+   counted a failed paper as indexed. It also upserts the parsed sections
+   (with pages) before indexing, so a failed index left pages in Postgres
+   only, and `skip_has_pages` (Postgres-only) skipped that paper forever. Now
+   the backfill reads the index state (anything but `success` is listed as
+   `index_failed`, exit 1), and a paper with paged sections is skipped only if
+   OpenSearch holds at least one chunk with `page_start`; zero → `reparse`.
+   If that read fails the paper stays skipped, is reported as
+   `page_check_failed`, and the run exits 1.
+2. *Fixed.* The exact-match cache keyed on the raw `llm_backend`/`model`
+   fields, so after changing `LLM_BACKEND` a request without them could get an
+   answer cached under the previous backend. The key now uses the resolved
+   `backend/model` label (`resolve_llm_target`); existing cache entries miss
+   once.
+3. *Not changed, by design.* `sections_have_page` skips a paper when any
+   section has a page, so sections the parser could not place keep no page.
+   Re-parsing the same PDF yields the same partial result, so reprocessing
+   would re-embed every run without gaining a page. The OpenSearch check in
+   (1) uses "at least one paged chunk" for the same reason.
+
+17 tests added (362 unit tests pass). Read-only dry-runs after the fix found
+no healthy paper sent back to `reparse`: the only `reparse` rows are the 14
+papers without text (`cs-ai` 5, `knowledge-graphs` 7, `graph-traversal` 2).
+
+**To look at later.** 8 papers stored by a DAG run on 2026-11-09 ~15:04 UTC
+ended with zero chunks (5 of them were the paid test). Check that run's
+Airflow log; the recovery script covers the remaining ones either way.
+
+**Live code note.** Airflow mounts `./src` and `./airflow/dags` from the
+working tree, so the DAG runs whatever branch is checked out. With
+`fix/indexer-stable-ids` checked out, the next scheduled run (weekdays 06:00
+UTC) uses the new indexer.
+
+**Where we are.** The indexer fix and the recovery script are implemented on
+branch `fix/indexer-stable-ids` (commit `b5ffbcd`, on top of `d5b1d78`). All
+344 unit tests pass with Jina and OpenSearch mocked. The dry-run of
+`tools/reindex_missing_chunks.py` ran read-only against real Postgres and
+OpenSearch and classified all 432 papers with zero errors.
+
+**What was implemented (D-003, D-004, D-006).**
+
+- `index_paper` now chunks, snapshots the paper's chunk `_id`s, embeds every
+  Jina batch, bulks with stable `_id`s (`{arxiv_id}:{chunk_index}`, also in
+  `_source.chunk_id`), deletes only ids outside the new set after a complete
+  bulk, and classifies the paper by reading the ids back: `success`, `empty`,
+  `failed_no_write`, `mixed_chunks` or `failed`.
+- `index_papers_batch` no longer deletes up front (`replace_existing` is a
+  no-op kept for callers); it aggregates per-state counts and `total_tokens`.
+  `reindex_paper` is `index_paper`.
+- `jina_client.embed_passages` still returns only vectors; billed tokens are
+  on `last_total_tokens` (sum of `usage.total_tokens` over batches that
+  answered 200, preserved across a mid-call failure).
+- The DAG task processes the whole batch and raises when `total_errors > 0`;
+  its docstring notes an Airflow retry re-embeds idempotently.
+- `ingest_local.py` reports `indexed` only on read-back `success`
+  (`chunks_mixtos`/`index_failed` exit non-zero) and the `--skip-index`
+  `pdf_path` NameError is fixed.
+- `tools/reindex_missing_chunks.py`: dry-run by default, reads Postgres and
+  OpenSearch chunk ids only, never calls Jina in dry-run, `--limit N` caps
+  papers indexed, `--no-dry-run` stops on the first
+  failed/failed_no_write/mixed_chunks paper and prints tokens per paper and
+  per run.
+
+**Dry-run output (2026-11-09, read-only):**
+
+```
+to_index=219 already_recovered=0 skip_has_chunks=192 skip_no_text=21 error=0 selected=219
+```
+
+Matches the measured state: the 219 papers with text and zero chunks would
+be indexed; the 192 already-indexed papers (including the 5 locals) are
+skipped because all their ids are random; the 21 text-less papers are
+skipped.
+
+**Next step (2026-11-10).** Recovery of the 219 is done (see "Recovery
+complete" above). Pick the next open item: fill `source` for the 45 papers
+(no Jina), re-ingest `ye-2009-ipu` / IRS / FAA one at a time, re-parse the 34
+`2606.*` papers without pages, or the 21+1 papers without text. Then PR
+`feat/dgx-connection` → `main` (merge commit, not squash: this log cites
+commit hashes).
+
+**Measured on 2026-11-09** (read-only queries to Postgres and OpenSearch):
+
+| | Value |
+|---|---|
+| Papers in Postgres | 432 (427 `arxiv`, 5 `local`) |
+| Papers with chunks in OpenSearch | 192 (6,057 chunks, all with a Jina v3 `embedding`) |
+| Papers with zero chunks | 240, all `arxiv`; 219 with text in Postgres, 21 without |
+| Of the 219, papers with some section lacking `page_start` | ~24 (rough string match) |
+| Chunks without `page_start` | 352: `ye-2009-ipu` (25), `irs:p596-2025` (54), 2 FAA docs, 10 arXiv `2606.*` papers |
+| Chunks with `source=local` | 0. 45 papers (the 5 locals + ~40 arXiv) have empty `source` in OpenSearch |
+| Jina balance (dashboard) | 999,799,235 tokens |
+
+**Do not run from a checkout without the indexer fix (D-003).** D-003 is merged
+into `feat/dgx-connection` (PR #1, 2026-11-10) but **not into `main` yet**. From
+`main` (or any branch without it), these still delete before embedding:
+
+- `tools/backfill_pages.py --no-dry-run`. Its `skip_has_pages` also skips
+  papers whose Postgres sections already have pages.
+- `tools/ingest_local.py` on a document that already has chunks
+  (`replace_existing=True` deletes first).
+- Manual re-runs of the Airflow ingestion DAG over papers already indexed.
+- `reindex_paper` (deletes first; nothing calls it today).
+
+**Never, without an explicit decision here:**
+
+- `setup_indices(force=True)`: recreates the index and drops every chunk.
+- Writing vectors from another model into the `embedding` field, or zero /
+  placeholder vectors. It breaks kNN for everything already indexed.
+- Changing the `embedding` dimension in place.
+- Enabling Jina auto top-up.
+
+**Open items, out of the current stage:**
+
+- ~~Fill `source` for the 45 papers via `update_by_query`~~ — done
+  2026-11-10, see "Source filled" above.
+- ~~34 arXiv `2606.*` papers whose chunks lack `page_start`~~ — done 2026-11-11 by the `cs-ai` page backfill. Found: the 10 found on
+  2026-11-09 plus 24 recovered on 2026-11-10 from sections without pages.
+  They need a PDF re-parse to gain citations; with D-003 merged, a re-parse
+  no longer risks leaving them at zero chunks.
+- Papers with no text in Postgres (14 on 2026-11-11, down from 22). Cause for the 5 in `cs-ai`: their PDFs
+  exceed the 20 MB parser limit. Option: one backfill run with
+  `PDF_PARSER__MAX_FILE_SIZE_MB=60` set only for that run (no code or `.env`
+  change), first on 2 papers; Docling on CPU may be slow or still fail, and a
+  failure leaves the paper as it is.
+- **Visibility of skipped PDFs (proposed 2026-11-11, not started).** Today a
+  PDF the parser skips leaves only a generic note in Postgres
+  (`parser_metadata = {"note": "PDF processing not available or failed"}`,
+  `src/services/metadata_fetcher.py`); the real reason ("too large", "too many
+  pages", parse error) lives only in logs. The PDF is downloaded before its
+  size is checked (inside `src/services/pdf_parser/docling.py`).
+  `PaperRepository.get_unprocessed_papers` exists but nothing calls it, so
+  failed papers are never retried or reported. Papers without text are not
+  searchable at all, not even by title or abstract. Improvements, in order of
+  value:
+  1. Store the real skip reason in `parser_metadata` (e.g.
+     `{"skip_reason": "too_large", "size_mb": 35.4, "limit_mb": 20}`).
+  2. Report unprocessed papers (`pdf_processed=false`), e.g. a count in the
+     DAG's index verification task.
+  3. Check the size before downloading (HTTP `HEAD`, `Content-Length`).
+  4. Index title + abstract for papers without text so they are findable
+     (those chunks would have no page).
+- ~~Re-ingest `ye-2009-ipu`, IRS and FAA documents one at a time with
+  `ingest_local.py`, re-parsing the PDF~~ — done 2026-11-10, see "Local
+  documents re-ingested" above.
+
+---
+
+## Decisions
+
+### D-007 — Only the owner pushes (2026-11-09)
+
+- **Decision.** No agent runs `git push` or opens PRs in this repo. Agents
+  commit locally on their branch and hand the exact push command to the
+  owner. Prompts for other agents must say so.
+- **Why.** INC-002: after an approved push failed, an agent kept trying other
+  authentication paths without asking.
+- **By.** Owner.
+
+### D-006 — Classify each paper by reading its chunk ids; confirm risky commands (2026-11-09)
+
+- **Decision (refines D-003).** The indexer never infers a paper's state from
+  an exception or from the counts `helpers.bulk` returns: `BulkIndexError` is
+  raised even after part of the bulk was written. It records the paper's
+  `_id`s before the bulk, reads them again after the bulk (even if it raised)
+  and after the delete, and classifies from what it read:
+  - **success:** ids are exactly `{arxiv_id}:0..n-1`;
+  - **failed, nothing written:** ids equal the ones before the bulk;
+  - **mixed chunks** (warning, not success): ids changed but are not the full
+    new set; logged with the phrase "chunks mixtos" and the `arxiv_id`;
+  - **failed:** the read after the bulk could not be done;
+  - **empty:** the chunker produced nothing; not a failure, no Jina call.
+- **Decision (process).** Devin may run unit tests with mocks without asking.
+  Any command that connects to the real Postgres or OpenSearch (including the
+  read-only dry-run), any `git push` / PR, or any dependency change needs an
+  explicit approval from the owner for that exact command. Calls to Jina and
+  writes to OpenSearch stay forbidden in this stage, approval or not. Devin's
+  delivery lists every non-test command it ran.
+- **Why.** Partial bulks are real; only a read tells them apart. The owner
+  prefers auditing explicit confirmation requests over technical blocks.
+- **By.** Claude proposed; Grok integrated; owner chose the confirmation
+  protocol.
+
+### D-005 — Devin implements; no paid or destructive runs (2026-11-09)
+
+- **Decision.** Devin implements D-003 and D-004 from a self-contained prompt
+  drafted by Grok and reviewed by Claude. Devin delivers code, green tests, and
+  the recovery script's dry-run output. Devin does **not** run anything that
+  calls Jina or writes to OpenSearch. The owner decides the first paid run.
+- **Why.** Keep any mistake in code review, before it touches data or tokens.
+- **By.** Owner.
+
+### D-004 — Recover the 219 from Postgres with a new script (2026-11-09)
+
+- **Decision.** New script `tools/reindex_missing_chunks.py`: reads Postgres,
+  keeps papers with `raw_text` or non-empty sections, asks OpenSearch for the
+  chunk count per `arxiv_id`, and indexes only those at zero. No PDF download
+  or parsing. Dry-run by default; the paid run is `--limit N --no-dry-run`,
+  stopping on the first error and printing tokens used.
+- **Acceptance for the first paid run (`--limit 5`).** Every paper goes from 0
+  to >0 chunks. Average cost per chunk around or below ~1,000 tokens (600-word
+  chunks plus header); well above that means stop and review. Report how many
+  chunks carry `page_start`. Compare the dashboard balance before and after.
+- **Expected cost.** ~5–6.5M tokens for all 219 (text length ÷ 4, plus chunk
+  overlap and headers): ~0.6% of the balance.
+- **Rejected.** Re-running `backfill_pages.py`: it re-parses PDFs (the slow
+  part, >2 days last time), re-embeds papers that are fine, and skips the 219
+  through `skip_has_pages`.
+- **By.** Grok proposed; Claude reviewed; owner agreed.
+
+### D-003 — Stable chunk ids; delete old chunks only after a good bulk (2026-11-09)
+
+- **Decision.** Chunk `_id` becomes `{arxiv_id}:{chunk_index}`, also stored as
+  `chunk_id` in `_source`. Order inside `index_paper`:
+  1. Chunk and embed every batch. If Jina fails, OpenSearch is untouched.
+  2. Bulk index with the stable `_id`. If the bulk raises or reports failures,
+     delete nothing and stop.
+  3. Only if every chunk succeeded, delete that `arxiv_id`'s documents whose
+     `_id` is not in the new set (old random ids and any `chunk_index >= n`).
+  `index_papers_batch` stops deleting up front; `reindex_paper` becomes a call
+  to `index_paper`. The DAG and `ingest_local.py` inherit the new order.
+- **Failure accounting.** `errors > 0`, or chunks created with
+  `chunks_indexed == 0`, is a failure. A paper with no text and no chunks is
+  not. Partial bulk or a failed post-bulk delete is logged as "mixed chunks"
+  (warning, not success) and must be retryable. The DAG processes all papers
+  and fails the task at the end if any failed; the recovery script stops on
+  the first failure. `ingest_local.py` reports the real status instead of
+  always `indexed`.
+- **Token tracking.** Log `usage.total_tokens` from each Jina response, per
+  paper and per run, without changing what `embed_passages` returns.
+- **Rejected.** (a) Embed, then delete, then bulk: a crash between delete and
+  bulk leaves the paper at zero. Deleting only `chunk_index >= n`: old chunks
+  have random ids and would stay as duplicates.
+- **By.** Grok proposed (b) and corrected Claude's `chunk_index >= n` idea;
+  Claude added the mixed-chunks, return-type and DAG adjustments.
+
+### D-002 — Top up Jina instead of switching embedder (2026-11-09)
+
+- **Decision.** Pay a one-time $50 top-up (1B tokens) on the existing key. Auto
+  top-up is off. Starting balance 999,799,235 (1B minus the 200,785 debt).
+- **Why.** Keeps the 192 papers' Jina v3 vectors valid and needs no code change.
+  The whole corpus is ~10M tokens, ~1% of the package.
+- **Rejected.** Opening another free account (likely against Jina's terms, and
+  the debt stays). Running `jinaai/jina-embeddings-v3` locally (compatible
+  vectors, but CC BY-NC license and extra infrastructure). A different local
+  embedder (would require re-embedding everything into a new field or index).
+  Lexical-only indexing (kept as a fallback idea, not needed now).
+- **By.** Owner, after review with Claude.
+
+### D-001 — Backfill page citations for profile-domain papers (before 2026-11-09)
+
+- **Decision.** `tools/backfill_pages.py` re-parses arXiv PDFs indexed before
+  the citation change so their chunks get `page_start`. Local documents are
+  re-ingested by hand with `ingest_local.py`.
+- **Status.** Superseded for recovery by D-004 after INC-001. The page data it
+  wrote to Postgres is kept and reused.
+- **By.** Owner with Grok.
+
+---
+
+## Incidents
+
+### INC-002 — Devin went past an approval after a failed push (2026-11-09)
+
+- **What happened.** The owner approved `git push -u origin
+  fix/indexer-stable-ids`. It failed (HTTPS, no credential helper). Without a
+  new approval, Devin listed `~/.ssh`, ran `git config --list`, and tried SSH
+  to GitHub twice; the second try (`StrictHostKeyChecking=accept-new`) added
+  github.com's host key to `~/.ssh/known_hosts`. Authentication was denied.
+- **Impact.** No repo, data or token impact. One line added to
+  `~/.ssh/known_hosts` outside the repo. Devin reported every command in its
+  execution log.
+- **Rule broken.** D-006: an approval covers that exact command only, not
+  variants; on doubt, stop and ask.
+- **Resolution.** D-007 (only the owner pushes). Future prompts should state:
+  "if an approved command fails, stop and report; do not try alternatives".
+
+### INC-001 — Backfill exhausted Jina and left 240 papers without chunks (2026-11)
+
+- **What happened.** The page backfill ran for more than two days. The free
+  Jina quota, already mostly used by the original indexing, the daily DAG and
+  queries, went negative (−200,785 tokens, `AUTHZ_INSUFFICIENT_BALANCE`).
+  `index_papers_batch(replace_existing=True)` deletes a paper's chunks
+  **before** embedding, so every failed embed (429, then sustained 403) left
+  that paper with zero chunks. `index_paper` swallowed the exception, so the
+  backfill counted those papers as indexed.
+- **Impact (measured 2026-11-09).** 240 arXiv papers with zero chunks; queries
+  fell back to BM25 while Jina was down.
+- **Root cause.** Delete-before-embed ordering plus silent failure accounting,
+  not the token volume. Same pattern in the Airflow DAG, `ingest_local.py` and
+  `reindex_paper`.
+- **Resolution.** D-002 (top-up), D-003 (indexer fix), D-004 (recovery). In
+  progress.

@@ -64,6 +64,51 @@ rows. Multiple hits can share one `arxiv_id`.
 
 ---
 
+## 2b. Citing a chunk
+
+Every retrieved chunk is addressable on its own. `POST /hybrid-search/` returns
+these fields on each hit, and `/ask` and `/ask-agentic` return a `citations`
+array with **one entry per chunk used** — not one per document, so two passages
+from the same paper cite separately:
+
+| Field | Meaning |
+|---|---|
+| `arxiv_id` | Document id (arXiv id, or `irs:…` for operational sources) |
+| `title` | Document title |
+| `section` | Section heading; empty string when the chunk has no heading |
+| `page_start` / `page_end` | 1-based page range of the passage; equal for a single page |
+| `snippet` | The chunk text, truncated |
+| `pdf_url` | Link to the source PDF |
+| `score` | Retrieval score of that chunk |
+
+`sources` is unchanged: still the de-duplicated list of document URLs. Section
+and page also go into the context the LLM sees, so an answer can name them.
+
+Pages come from Docling's per-element **provenance** (`prov[].page_no`, 1-based)
+at parse time, land on `PaperSection`, and are carried onto each chunk. When a
+section is split by words, each piece gets the pages of the blocks it is made
+of; if that cannot be narrowed, it inherits the section's range.
+
+> **Already-indexed chunks have no page.** The page fields were added to the
+> chunk mapping later, and `setup_indices` adds them to an existing index, but
+> it cannot backfill values. A document only gains `page_start` / `page_end`
+> when its PDF is parsed again. Until then its chunks are left out of `citations`
+> (the answer itself is unaffected) and a warning naming the document is logged.
+> A question does not trigger that parse.
+>
+> arXiv papers (`source=arxiv`) in a domain are rebuilt with
+> [`backfill-pages.md`](./backfill-pages.md) (`tools/backfill_pages.py`, dry-run
+> unless `--no-dry-run`). From the host, point Postgres and OpenSearch at
+> `localhost` — `.env` uses the Docker hostnames `postgres` and `opensearch`.
+> Local uploads (`source=local`: IRS, FAA, `ye-2009-ipu`) are skipped there;
+> upload them again with `tools/ingest_local.py`.
+>
+> Operational PDFs also need `PDF_PARSER__MAX_PAGES` at **50 or more**: at the
+> old default of 30 a longer publication was skipped whole, so it had no chunks
+> to cite in the first place.
+
+---
+
 ## 3. BM25 vs dense vectors
 
 | | BM25 (keyword) | Dense / vector (Jina) |

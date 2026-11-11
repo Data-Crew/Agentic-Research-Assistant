@@ -173,7 +173,7 @@ curl -s -X POST 'http://localhost:8000/api/v1/ask-agentic' \
 Follow agentic-playbooks/skills/ingest-profiles-onboard/SKILL.md
 
 Profile: scientific
-PDF path: /home/federico/Downloads/Methodology_to_match_distributions_of_both_househo.pdf
+PDF path: data/ingest_pdfs/scientific/Methodology_to_match_distributions_of_both_househo.pdf
 Domains: synthetic-population
 Doc id: ye-2009-ipu
 ingest: no
@@ -185,7 +185,7 @@ ingest: no
 Follow agentic-playbooks/skills/ingest-profiles-onboard/SKILL.md
 
 Profile: operational
-PDF path: /home/federico/Downloads/p596.pdf
+PDF path: data/ingest_pdfs/operational/p596.pdf
 Domains: irs-2025
 Doc id: irs:p596-2025
 ingest: yes

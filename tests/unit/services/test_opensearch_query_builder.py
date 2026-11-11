@@ -109,7 +109,7 @@ def test_query_builder_source_fields():
     query = builder.build()
 
     source_fields = query["_source"]
-    expected_fields = ["arxiv_id", "title", "authors", "abstract", "categories", "domains", "published_date", "pdf_url"]
+    expected_fields = ["arxiv_id", "title", "authors", "abstract", "categories", "domains", "source", "published_date", "pdf_url"]
 
     for field in expected_fields:
         assert field in source_fields

@@ -64,6 +64,20 @@ async def health_check(settings: SettingsDep, database: DatabaseDep, opensearch_
         services["ollama"] = ServiceStatus(status="unhealthy", message=str(e))
         overall_status = "degraded"
 
+    # DGX is opt-in: only probed when configured, so an Ollama-only deployment
+    # reports exactly what it did before.
+    if settings.dgx.configured:
+        try:
+            from ..services.llm.dgx_client import DGXClient
+
+            dgx_health = await DGXClient(settings).health_check()
+            services["dgx"] = ServiceStatus(status=dgx_health["status"], message=dgx_health["message"])
+            if dgx_health["status"] != "healthy":
+                overall_status = "degraded"
+        except Exception as e:
+            services["dgx"] = ServiceStatus(status="unhealthy", message=str(e))
+            overall_status = "degraded"
+
     return HealthResponse(
         status=overall_status,
         version=settings.app_version,

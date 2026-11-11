@@ -135,7 +135,7 @@ class QueryBuilder:
         if self.search_chunks:
             return {"excludes": ["embedding"]}
         else:
-            return ["arxiv_id", "title", "authors", "abstract", "categories", "domains", "published_date", "pdf_url"]
+            return ["arxiv_id", "title", "authors", "abstract", "categories", "domains", "source", "published_date", "pdf_url"]
 
     def _build_highlight(self) -> Dict[str, Any]:
         """Build highlighting configuration.

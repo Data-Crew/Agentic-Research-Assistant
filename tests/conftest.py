@@ -5,7 +5,9 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
+from src.config import DGXSettings, Settings
 from src.services.agents.context import Context
+from src.services.llm.registry import LLMClientRegistry
 
 
 @pytest.fixture
@@ -24,7 +26,10 @@ def mock_opensearch_client():
                     "title": "Attention Is All You Need",
                     "authors": "Vaswani et al.",
                     "score": 0.95,
-                    "section_name": "Introduction",
+                    "section_title": "Introduction",
+                    "page_start": 1,
+                    "page_end": 2,
+                    "pdf_url": "https://arxiv.org/pdf/1706.03762.pdf",
                 },
                 {
                     "chunk_text": "Deep learning uses multiple layers to learn representations.",
@@ -32,7 +37,10 @@ def mock_opensearch_client():
                     "title": "Deep Learning Basics",
                     "authors": "Author One",
                     "score": 0.85,
-                    "section_name": "Abstract",
+                    "section_title": "Abstract",
+                    "page_start": 1,
+                    "page_end": 1,
+                    "pdf_url": "https://arxiv.org/pdf/1234.5678.pdf",
                 },
             ],
             "total": 2,
@@ -50,18 +58,34 @@ def mock_jina_embeddings_client():
 
 
 @pytest.fixture
-def mock_ollama_client():
-    """Ollama client mock."""
+def mock_llm_client():
+    """Generation backend client mock (the LLMClient surface)."""
     client = Mock()
     client.create_llm = Mock(return_value=Mock())
+    client.get_langchain_model = Mock(return_value=Mock())
+    client.get_structured_model = Mock(return_value=Mock())
     return client
 
 
+
 @pytest.fixture
-def test_context(mock_opensearch_client, mock_ollama_client, mock_jina_embeddings_client):
+def mock_llm_registry(mock_llm_client):
+    """Real registry over a mocked Ollama client.
+
+    The DGX is switched off explicitly rather than relying on the ambient .env,
+    so these tests behave the same on a machine that has it configured.
+    """
+    return LLMClientRegistry(
+        ollama_client=mock_llm_client,
+        settings=Settings(dgx=DGXSettings(api_url="", api_key="", model="")),
+    )
+
+
+@pytest.fixture
+def test_context(mock_opensearch_client, mock_llm_client, mock_jina_embeddings_client):
     """Runtime Context for agent node unit tests."""
     return Context(
-        ollama_client=mock_ollama_client,
+        llm_client=mock_llm_client,
         opensearch_client=mock_opensearch_client,
         embeddings_client=mock_jina_embeddings_client,
         langfuse_tracer=None,

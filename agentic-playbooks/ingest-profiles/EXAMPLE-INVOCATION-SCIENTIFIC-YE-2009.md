@@ -19,7 +19,7 @@ Follow agentic-playbooks/ingest-profiles/PROMPT.md and satisfy
 agentic-playbooks/specs/ingest-profiles/SPEC.md to add one local PDF to the
 scientific profile family.
 
-PDF path: /home/federico/Downloads/Methodology_to_match_distributions_of_both_househo.pdf
+PDF path: data/ingest_pdfs/scientific/Methodology_to_match_distributions_of_both_househo.pdf
 Profile: scientific
 Domains: synthetic-population
 Doc id: ye-2009-ipu
@@ -31,7 +31,7 @@ Expected dry-run:
 ```bash
 uv run python tools/ingest_local.py \
   --profile scientific \
-  --pdf /home/federico/Downloads/Methodology_to_match_distributions_of_both_househo.pdf \
+  --pdf data/ingest_pdfs/scientific/Methodology_to_match_distributions_of_both_househo.pdf \
   --domains synthetic-population \
   --doc-id ye-2009-ipu \
   --dry-run
@@ -44,7 +44,7 @@ POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432
 OPENSEARCH__HOST=http://localhost:9200 \
 uv run python tools/ingest_local.py \
   --profile scientific \
-  --pdf /home/federico/Downloads/Methodology_to_match_distributions_of_both_househo.pdf \
+  --pdf data/ingest_pdfs/scientific/Methodology_to_match_distributions_of_both_househo.pdf \
   --domains synthetic-population \
   --doc-id ye-2009-ipu
 ```

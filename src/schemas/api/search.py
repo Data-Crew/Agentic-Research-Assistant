@@ -61,7 +61,17 @@ class SearchHit(BaseModel):
     # Chunk-specific fields (for unified search)
     chunk_text: Optional[str] = Field(None, description="Text content of the matching chunk")
     chunk_id: Optional[str] = Field(None, description="Unique identifier of the chunk")
-    section_name: Optional[str] = Field(None, description="Section name where the chunk was found")
+    section: Optional[str] = Field(
+        None,
+        description="Section heading of the chunk; empty when the chunk has none",
+    )
+    page_start: Optional[int] = Field(None, description="First page of the chunk (1-based)")
+    page_end: Optional[int] = Field(None, description="Last page of the chunk (1-based)")
+    snippet: Optional[str] = Field(None, description="Chunk text, truncated for display")
+    section_name: Optional[str] = Field(
+        None,
+        description="Deprecated alias of `section`, kept so existing clients keep working",
+    )
 
 
 class SearchResponse(BaseModel):

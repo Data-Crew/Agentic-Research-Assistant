@@ -8,6 +8,7 @@ each other.
 
 - [`../paper-curator-guide.md`](../paper-curator-guide.md) — architecture and Swagger
 - [`../domain-extension/guide.md`](../domain-extension/guide.md) — host vs container URLs for `tools/`
+- [`dgx-backend.md`](./dgx-backend.md) — generate on the DGX instead of local Ollama
 - [`../agentic-rag/langfuse-setup.md`](../agentic-rag/langfuse-setup.md) — Langfuse dual-mode env vars
 - [`../airflow-dag/concepts.md`](../airflow-dag/concepts.md) — Airflow env and daily ingest
 

@@ -13,6 +13,8 @@ class ChunkMetadata(BaseModel):
     overlap_with_previous: int
     overlap_with_next: int
     section_title: Optional[str] = None
+    page_start: Optional[int] = None
+    page_end: Optional[int] = None
 
 
 class TextChunk(BaseModel):

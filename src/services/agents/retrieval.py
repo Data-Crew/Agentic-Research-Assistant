@@ -6,6 +6,7 @@ import logging
 from typing import List, Optional
 
 from langchain_core.documents import Document
+from src.schemas.api.citation import Citation, citations_from_documents, read_section
 from src.services.arxiv.domains import normalize_domains
 from src.services.embeddings.jina_client import JinaEmbeddingsClient
 from src.services.opensearch.client import OpenSearchClient
@@ -73,11 +74,15 @@ async def search_papers_as_documents(
             metadata={
                 "arxiv_id": arxiv_id,
                 "title": title,
+                "abstract": hit.get("abstract", ""),
                 "authors": hit.get("authors", ""),
                 "score": hit.get("score", 0.0),
                 "source": source_url,
                 "pdf_url": pdf_url,
-                "section": hit.get("section_name") or hit.get("section_title") or "",
+                "section": read_section(hit),
+                "page_start": hit.get("page_start"),
+                "page_end": hit.get("page_end"),
+                "chunk_id": hit.get("chunk_id"),
                 "search_mode": "hybrid" if effective_hybrid else "bm25",
                 "top_k": top_k,
                 "domains": hit.get("domains") or domain_tags or [],
@@ -115,6 +120,17 @@ def documents_to_source_items(documents: list[Document]) -> List[SourceItem]:
     return sources
 
 
+def documents_to_citations(documents: list[Document]) -> List[Citation]:
+    """Convert retrieved Documents into one citation per chunk.
+
+    Deliberately separate from :func:`documents_to_source_items`, which
+    de-duplicates by ``arxiv_id`` to build the document-level source list.
+    Citations must not pass through that dedupe: two passages from the same
+    document are two citations.
+    """
+    return citations_from_documents(documents)
+
+
 def format_documents_for_context(documents: list[Document]) -> str:
     """Serialize documents into a single context string for grading / generation."""
     if not documents:
@@ -123,5 +139,17 @@ def format_documents_for_context(documents: list[Document]) -> str:
     for i, doc in enumerate(documents, 1):
         title = doc.metadata.get("title") or "Untitled"
         arxiv_id = doc.metadata.get("arxiv_id") or "unknown"
-        parts.append(f"[{i}] ({arxiv_id}) {title}\n{doc.page_content}")
+
+        # Section and page go into the context so the answer can cite them
+        section = (doc.metadata.get("section") or "").strip()
+        page_start = doc.metadata.get("page_start")
+        page_end = doc.metadata.get("page_end") or page_start
+        locator = []
+        if section:
+            locator.append(f"section: {section}")
+        if page_start:
+            locator.append(f"p. {page_start}" if page_end == page_start else f"pp. {page_start}-{page_end}")
+        suffix = f" — {', '.join(locator)}" if locator else ""
+
+        parts.append(f"[{i}] ({arxiv_id}) {title}{suffix}\n{doc.page_content}")
     return "\n\n".join(parts)

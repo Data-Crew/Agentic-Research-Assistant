@@ -85,3 +85,33 @@ class OllamaTimeoutError(OllamaException):
 # General application exceptions
 class ConfigurationError(Exception):
     """Exception raised when configuration is invalid."""
+
+
+# DGX (OpenAI-compatible remote inference) exceptions
+class DGXException(LLMException):
+    """Exception raised for DGX inference service errors."""
+
+
+class DGXConnectionError(DGXException):
+    """Exception raised when cannot connect to the DGX endpoint."""
+
+
+class DGXTimeoutError(DGXException):
+    """Exception raised when the DGX endpoint times out."""
+
+
+# LLM backend selection exceptions
+class LLMBackendError(LLMException):
+    """Base exception for LLM backend selection errors."""
+
+
+class UnknownLLMBackendError(LLMBackendError):
+    """Exception raised when an unknown LLM backend is requested."""
+
+
+class LLMBackendNotConfiguredError(LLMBackendError):
+    """Exception raised when the requested LLM backend lacks configuration."""
+
+
+class LLMBackendConflictError(LLMBackendError):
+    """Exception raised when the model prefix and llm_backend field disagree."""

@@ -1,0 +1,69 @@
+# Semantic curator protocol — EDCT (ExpectDepartureClearanceTime)
+# Source: domain expert digest of FAA Order JO 7110.65BB
+# Each entry defines an expected instance of the concept in the document.
+# Fields:
+#   page: page number in the source document
+#   note: human-readable description of the semantic role of this instance
+#   anchor: short text fragment that uniquely identifies this chunk (optional)
+#           used for matching when a page has multiple chunks
+#   instance_type: type of instance - "concept" (default) or "rule"
+#                   "concept" = direct mention/instantiation of the concept
+#                   "rule" = procedural rule that references the concept
+
+concept: ExpectDepartureClearanceTime
+source_doc: 7110.65BB_Basic_dtd_2-20-25.pdf
+instances:
+  - page: 33
+    note: "acronym index — official expansion of EDCT"
+    anchor: "EDCT . . . . . . Expect Departure Clearance Time"
+    instance_type: concept
+
+  - page: 183
+    note: "safety override — takeoff clearance supersedes EDCT compliance"
+    anchor: "solely for the purpose of meeting traffic management requirements/EDCT"
+    instance_type: concept
+
+  - page: 232
+    note: "departure window rule — ±5 minute compliance window"
+    anchor: "no earlier than 5 minutes before, and no later than 5 minutes after the EDCT"
+    instance_type: rule
+
+  - page: 232
+    note: "taxi verification protocol — consistent vs inconsistent requests"
+    anchor: "If an aircraft has begun to taxi or requests taxi in a manner consistent"
+    instance_type: rule
+
+  - page: 232
+    note: "call for release (CFR) override of standard EDCT sequencing"
+    anchor: "Call for Release (CFR). When CFR is in effect"
+    instance_type: rule
+
+  - page: 550
+    note: "data link acknowledgment — removing EDCT coding after issuance"
+    anchor: "Issuance of the Expect Departure Clearance Time (EDCT) to the pilot"
+    instance_type: concept
+
+  - page: 589
+    note: "AFP program definition — EDCT as capacity management mechanism"
+    anchor: "aircraft are assigned an Expect Departure Clearance Time (EDCT) in order to manage"
+    instance_type: concept
+
+  - page: 614
+    note: "CT message definition — electronic container for EDCT assignment"
+    anchor: "CT MESSAGE"
+    instance_type: concept
+
+  - page: 621
+    note: "glossary pointer — acronym cross-reference"
+    anchor: "EDCT"
+    instance_type: concept
+
+  - page: 623
+    note: "formal EDCT definition — runway release time in traffic management"
+    anchor: "EXPECT DEPARTURE CLEARANCE TIME (EDCT)"
+    instance_type: concept
+
+  - page: 701
+    note: "staging/queuing — EDCT as departure sequencing parameter"
+    anchor: "STAGING/QUEUING"
+    instance_type: concept

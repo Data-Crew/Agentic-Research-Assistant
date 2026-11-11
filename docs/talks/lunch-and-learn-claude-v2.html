@@ -1,0 +1,712 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anatomía de una búsqueda híbrida</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f4f3ef;
+    --card: #fffefb;
+    --ink: #1a1a17;
+    --muted: #6c6b64;
+    --faint: #93918a;
+    --line: #d8d5cc;
+    --words: #1a5fa3;
+    --words-soft: #e7eff8;
+    --meaning: #9d4a1c;
+    --meaning-soft: #f8ece2;
+    --fuse: #1d6a4a;
+    --fuse-soft: #e5f1eb;
+    --warn: #8a6d1f;
+    --warn-soft: #f7f0dc;
+    --radius: 13px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html {
+    /* Type scales with viewport height so one slide stays one screen. */
+    font-size: clamp(11px, 1.56vh, 18px);
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, .lead, .q, .formula { font-family: Georgia, "Iowan Old Style", "Times New Roman", serif; }
+
+  /* ---------- shell ---------- */
+
+  .slide { display: none; height: 100svh; padding: 3.6rem 3.2rem 4.8rem; place-items: center; }
+  .slide.is-active { display: grid; }
+  .inner { width: 100%; max-width: 72rem; }
+
+  .kicker {
+    font-size: 0.92rem; letter-spacing: 0.14em; text-transform: uppercase;
+    color: var(--faint); margin: 0 0 0.75rem;
+  }
+  h1 { font-size: 2.65rem; font-weight: 600; line-height: 1.14; letter-spacing: -0.01em; margin: 0 0 0.6rem; max-width: 46ch; }
+  .sub { font-size: 1.22rem; line-height: 1.5; color: var(--muted); margin: 0 0 1.9rem; max-width: 66ch; }
+  .sub b { color: var(--ink); font-weight: 600; }
+
+  /* ---------- generic boxes ---------- */
+
+  .box { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.3rem 1.4rem; }
+  .box h3 { font-size: 1.3rem; margin: 0 0 0.1rem; font-weight: 600; }
+  .term { display: block; font-size: 0.96rem; color: var(--faint); font-variant: small-caps; letter-spacing: 0.07em; margin-bottom: 0.65rem; }
+  .box p { font-size: 1.12rem; line-height: 1.45; margin: 0 0 0.4rem; }
+  .box p:last-child { margin-bottom: 0; }
+  .fail { color: var(--muted); font-size: 1.04rem; }
+  .t-words { border-top: 4px solid var(--words); }
+  .t-meaning { border-top: 4px solid var(--meaning); }
+  .t-fuse { border-top: 4px solid var(--fuse); }
+
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+  .trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.2rem; }
+
+  .arrow { align-self: center; justify-self: center; position: relative; width: 2.3rem; height: 2px; background: var(--line); flex: none; }
+  .arrow::after {
+    content: ""; position: absolute; right: 0; top: 50%; width: 0.58rem; height: 0.58rem;
+    border-top: 2px solid var(--line); border-right: 2px solid var(--line);
+    transform: translateY(-50%) rotate(45deg);
+  }
+  .arrow--down { transform: rotate(90deg); margin: 0.6rem 0; }
+
+  /* ---------- formulas ---------- */
+
+  .formula {
+    display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
+    gap: 0.3em; font-size: 2rem; line-height: 1.5;
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 1.6rem 1.2rem; margin: 0 0 1.4rem;
+  }
+  .formula i { font-style: italic; }
+  .formula .op { color: var(--faint); }
+  .sum { display: inline-flex; flex-direction: column; align-items: center; line-height: 0.85; }
+  .sum .big { font-size: 1.45em; }
+  .sum .lim { font-size: 0.34em; font-style: italic; color: var(--muted); margin-top: 0.25em; }
+  .frac { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; font-size: 0.82em; }
+  .frac .n { border-bottom: 1.5px solid currentColor; padding: 0 0.45em 0.12em; }
+  .frac .d { padding: 0.12em 0.45em 0; }
+
+  /* colour-coded parts, tied to the callouts below */
+  .p1 { color: var(--words); }
+  .p2 { color: var(--meaning); }
+  .p3 { color: var(--fuse); }
+  .p4 { color: var(--warn); }
+
+  .callouts { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem 1.8rem; }
+  .callouts.one { grid-template-columns: 1fr; }
+  .co { display: grid; grid-template-columns: 0.72rem 1fr; gap: 0.75rem; align-items: start; font-size: 1.1rem; line-height: 1.45; }
+  .co::before { content: ""; width: 0.72rem; height: 0.72rem; border-radius: 50%; margin-top: 0.42em; background: var(--line); }
+  .co.c1::before { background: var(--words); }
+  .co.c2::before { background: var(--meaning); }
+  .co.c3::before { background: var(--fuse); }
+  .co.c4::before { background: var(--warn); }
+  .co b { font-weight: 600; }
+  .co span { color: var(--muted); }
+
+  /* ---------- svg diagrams ---------- */
+
+  .fig { width: 100%; height: auto; display: block; }
+  .fig text { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: var(--ink); }
+  .fig .lbl { font-size: 11px; }
+  .fig .lbl-sm { font-size: 9.5px; fill: var(--muted); }
+  .fig .lbl-b { font-size: 11.5px; font-weight: 600; }
+  .fig .bx { fill: var(--card); stroke: var(--line); stroke-width: 1.2; }
+  .fig .ln { stroke: var(--line); stroke-width: 1.4; fill: none; }
+  .caption { font-size: 1rem; color: var(--faint); margin: 0.9rem 0 0; text-align: center; }
+
+  /* ---------- chips (token overlap) ---------- */
+
+  .chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.45rem 0 0; }
+  .chip {
+    font-size: 1rem; padding: 0.2rem 0.55rem; border-radius: 6px;
+    background: #efeee9; color: var(--muted); border: 1px solid transparent;
+  }
+  .chip.hit { background: var(--words-soft); color: var(--words); border-color: var(--words); font-weight: 600; }
+  .chip.near { background: var(--meaning-soft); color: var(--meaning); border-color: var(--meaning); }
+  .rowlbl { font-size: 0.95rem; color: var(--faint); letter-spacing: 0.07em; text-transform: uppercase; margin: 0.9rem 0 0; }
+  .q { font-size: 1.25rem; line-height: 1.35; margin: 0; }
+  .verdict { font-size: 1.08rem; line-height: 1.45; margin: 1rem 0 0; padding-top: 0.85rem; border-top: 1px dashed var(--line); }
+  .verdict b { font-weight: 600; }
+
+  /* ---------- rrf table ---------- */
+
+  table { width: 100%; border-collapse: collapse; font-size: 1.12rem; }
+  th, td { padding: 0.62rem 0.7rem; text-align: left; border-bottom: 1px solid var(--line); }
+  th { font-size: 0.95rem; letter-spacing: 0.07em; text-transform: uppercase; color: var(--faint); font-weight: 600; }
+  td.n { font-variant-numeric: tabular-nums; }
+  tr.win td { background: var(--fuse-soft); font-weight: 600; }
+  .dash { color: var(--faint); }
+
+  .bars { display: grid; grid-template-columns: auto 1fr auto; gap: 0.3rem 0.8rem; align-items: center; font-size: 1.02rem; }
+  .bars .bl { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .bars .bt { height: 0.72rem; border-radius: 4px; background: var(--fuse); opacity: 0.85; }
+  .bars .bv { color: var(--faint); font-variant-numeric: tabular-nums; font-size: 0.95rem; }
+
+  /* ---------- lanes (where things live) ---------- */
+
+  .lane { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.25rem; }
+  .lane .when { font-size: 0.93rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); margin: 0 0 0.75rem; }
+  .flowrow { display: flex; align-items: center; gap: 0.3rem; }
+  .cell { flex: 1 1 0; border: 1px solid var(--line); border-radius: 9px; padding: 0.7rem 0.75rem; font-size: 1rem; line-height: 1.35; }
+  .cell b { display: block; font-size: 1.06rem; font-weight: 600; margin-bottom: 0.12rem; }
+  .cell--jina { border-color: var(--meaning); background: var(--meaning-soft); }
+  .cell--os { border-color: var(--fuse); background: var(--fuse-soft); }
+
+  /* ---------- langgraph node table ---------- */
+
+  .nodes { display: grid; gap: 0.5rem; }
+  .node { display: grid; grid-template-columns: 11rem 1fr; gap: 1.1rem; align-items: baseline; padding: 0.6rem 0; border-bottom: 1px solid var(--line); }
+  .node .nm { font-weight: 600; font-size: 1.1rem; font-variant: small-caps; letter-spacing: 0.05em; }
+  .node p { margin: 0; font-size: 1.08rem; line-height: 1.42; }
+  .node p span { color: var(--muted); }
+
+  /* ---------- langfuse trace tree ---------- */
+
+  .tree { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.15rem 1.35rem; }
+  .tr { display: grid; grid-template-columns: 1fr auto; gap: 1rem; align-items: baseline; padding: 0.42rem 0; font-size: 1.1rem; }
+  .tr + .tr { border-top: 1px dashed var(--line); }
+  .tr .kid { padding-left: 1.7rem; position: relative; color: var(--ink); }
+  .tr .kid::before { content: ""; position: absolute; left: 0.5rem; top: 0.72em; width: 0.75rem; height: 1px; background: var(--line); }
+  .tr .root { font-weight: 600; }
+  .tr .val { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 1.02rem; }
+
+  .note {
+    border: 1px dashed var(--line); border-radius: var(--radius);
+    padding: 1rem 1.3rem; font-size: 1.08rem; line-height: 1.45; color: var(--muted); margin: 0;
+  }
+  .note b { color: var(--ink); font-weight: 600; }
+
+  /* ---------- takeaways ---------- */
+
+  .takeaways { list-style: none; margin: 0 0 2.1rem; padding: 0; counter-reset: t; }
+  .takeaways li {
+    counter-increment: t; display: grid; grid-template-columns: 2.6rem 1fr; gap: 0.9rem;
+    align-items: start; padding: 1rem 0; border-bottom: 1px solid var(--line);
+  }
+  .takeaways li:first-child { border-top: 1px solid var(--line); }
+  .takeaways li::before { content: counter(t); font-family: Georgia, serif; font-size: 1.6rem; color: var(--faint); line-height: 1; }
+  .takeaways p { font-size: 1.32rem; line-height: 1.4; margin: 0; }
+  .takeaways .s { display: block; font-size: 1.04rem; color: var(--muted); margin-top: 0.28rem; }
+  .lead { font-size: 1.8rem; line-height: 1.33; margin: 0; padding-left: 1.2rem; border-left: 4px solid var(--fuse); max-width: 48ch; font-weight: 600; }
+
+  /* ---------- controls ---------- */
+
+  .controls { position: fixed; bottom: 1.25rem; right: 1.6rem; display: flex; align-items: center; gap: 0.8rem; font-size: 0.98rem; }
+  .controls button {
+    width: 2.45rem; height: 2.45rem; border-radius: 50%; border: 1px solid var(--line);
+    background: var(--card); color: var(--ink); font-size: 1.05rem; cursor: pointer; line-height: 1;
+  }
+  .controls button:hover:not(:disabled) { border-color: var(--muted); }
+  .controls button:disabled { opacity: 0.3; cursor: default; }
+  .counter { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 3.6rem; text-align: center; }
+  .dots { position: fixed; bottom: 1.75rem; left: 1.6rem; display: flex; gap: 0.5rem; }
+  .dots button { width: 0.58rem; height: 0.58rem; padding: 0; border-radius: 50%; border: none; background: var(--line); cursor: pointer; }
+  .dots button.is-on { background: var(--ink); }
+
+  @media (max-width: 920px) {
+    .slide { padding: 2.6rem 1.3rem 4.6rem; }
+    h1 { font-size: 2.1rem; }
+    .pair, .trio, .callouts, .lanes { grid-template-columns: 1fr !important; }
+    .flowrow { flex-direction: column; }
+    .arrow { transform: rotate(90deg); margin: 0.3rem 0; }
+    .node { grid-template-columns: 1fr; gap: 0.2rem; }
+    .formula { font-size: 1.4rem; }
+    .dots { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ===================== 1 ===================== -->
+<section class="slide is-active" aria-label="Diapositiva 1">
+  <div class="inner">
+    <p class="kicker">1 · El problema</p>
+    <h1>Dos formas de buscar, dos puntos ciegos</h1>
+    <p class="sub">Cada técnica falla justo donde la otra acierta. No es una cuestión de calidad: fallan por <b>cómo están construidas</b>.</p>
+
+    <div class="pair">
+      <div class="box t-words">
+        <h3>Por palabras</h3>
+        <span class="term">BM25 · recuperación léxica</span>
+        <p>Compara los <b>tokens</b> de la pregunta con los del pasaje.</p>
+        <p class="fail">Punto ciego: si la pregunta usa otras palabras, no hay nada que comparar. El pasaje correcto ni siquiera entra como candidato.</p>
+      </div>
+      <div class="box t-meaning">
+        <h3>Por significado</h3>
+        <span class="term">vectores densos · recuperación semántica</span>
+        <p>Compara <b>posiciones</b> en un espacio aprendido.</p>
+        <p class="fail">Punto ciego: un término raro, una sigla o un nombre propio casi no tienen lugar propio en ese espacio. Quedan diluidos.</p>
+      </div>
+    </div>
+
+    <div class="arrow arrow--down" style="margin:1.1rem auto"></div>
+
+    <p class="note" style="border-style:solid;border-color:var(--fuse);background:var(--fuse-soft);color:var(--ink)">
+      <b>Búsqueda híbrida:</b> no es un promedio ni un término medio. Son dos búsquedas completas
+      que se corren por separado y se <b>reconcilian al final</b>. Nada se pierde en el camino.
+    </p>
+  </div>
+</section>
+
+<!-- ===================== 2 ===================== -->
+<section class="slide" aria-label="Diapositiva 2">
+  <div class="inner">
+    <p class="kicker">2 · La unidad</p>
+    <h1>Lo que se busca es el pasaje, no el documento</h1>
+    <p class="sub">El <b>chunk</b> es un tramo contiguo de texto —&nbsp;acá, unas 600 palabras con solapamiento&nbsp;— que lleva copiados los datos del documento del que salió. Es la unidad que se indexa, se puntúa y se devuelve.</p>
+
+    <svg class="fig" viewBox="0 0 760 196" role="img" aria-label="Un documento se parte en pasajes solapados; cada pasaje guarda texto y vector">
+      <rect class="bx" x="20" y="14" width="720" height="30" rx="6"/>
+      <text class="lbl-b" x="32" y="34">un documento</text>
+      <text class="lbl-sm" x="700" y="34" text-anchor="end">texto completo</text>
+
+      <path class="ln" d="M380 44 L380 60"/>
+      <path class="ln" d="M374 54 L380 62 L386 54"/>
+
+      <g>
+        <rect class="bx" x="20" y="70" width="210" height="44" rx="6"/>
+        <rect class="bx" x="195" y="70" width="210" height="44" rx="6"/>
+        <rect class="bx" x="370" y="70" width="210" height="44" rx="6"/>
+        <rect class="bx" x="545" y="70" width="195" height="44" rx="6"/>
+        <text class="lbl" x="34" y="97">pasaje 1</text>
+        <text class="lbl" x="209" y="97">pasaje 2</text>
+        <text class="lbl" x="384" y="97">pasaje 3</text>
+        <text class="lbl" x="559" y="97">pasaje 4</text>
+        <rect x="195" y="70" width="35" height="44" fill="#9d4a1c" opacity="0.1"/>
+        <rect x="370" y="70" width="35" height="44" fill="#9d4a1c" opacity="0.1"/>
+        <rect x="545" y="70" width="35" height="44" fill="#9d4a1c" opacity="0.1"/>
+      </g>
+      <text class="lbl-sm" x="212" y="131" text-anchor="middle">solapamiento</text>
+      <path class="ln" d="M212 118 L212 124" stroke-dasharray="2 2"/>
+
+      <path class="ln" d="M120 114 L120 146"/>
+      <path class="ln" d="M114 140 L120 148 L126 140"/>
+
+      <g>
+        <rect class="bx" x="20" y="152" width="300" height="34" rx="6" style="stroke:var(--fuse)"/>
+        <text class="lbl-b" x="34" y="173">texto del pasaje</text>
+        <rect class="bx" x="330" y="152" width="200" height="34" rx="6" style="stroke:var(--meaning)"/>
+        <text class="lbl-b" x="344" y="173">vector · 1024 dim</text>
+        <rect class="bx" x="540" y="152" width="200" height="34" rx="6"/>
+        <text class="lbl-b" x="554" y="173">datos del documento</text>
+      </g>
+    </svg>
+
+    <p class="caption">Los tres viajan juntos en el mismo registro. Por eso una sola búsqueda puede puntuar por palabras, por significado y además citar de dónde salió.</p>
+  </div>
+</section>
+
+<!-- ===================== 3 ===================== -->
+<section class="slide" aria-label="Diapositiva 3">
+  <div class="inner">
+    <p class="kicker">3 · Paso 1 de 3 · palabras</p>
+    <h1>BM25: cuánto pesa cada palabra que coincide</h1>
+
+    <div class="formula">
+      <span>score(<i>q</i>,<i>p</i>)</span><span class="op">=</span>
+      <span class="sum"><span class="big p4">&Sigma;</span><span class="lim">t &isin; q</span></span>
+      <span class="p1">IDF(<i>t</i>)</span><span class="op">&middot;</span>
+      <span class="frac">
+        <span class="n"><span class="p2"><i>f</i>(<i>t</i>,<i>p</i>)</span> &middot; (<i>k</i><sub>1</sub>+1)</span>
+        <span class="d"><span class="p2"><i>f</i>(<i>t</i>,<i>p</i>)</span> + <i>k</i><sub>1</sub> &middot; (1 &minus; <i>b</i> + <i>b</i> &middot; <span class="p3"><i>|p|</i>/avgdl</span>)</span>
+      </span>
+    </div>
+
+    <div class="callouts">
+      <p class="co c4"><b>&Sigma; sobre los términos de la pregunta.</b> <span>Solo suman las palabras que efectivamente aparecen. Si no coincide ninguna, la suma es cero y el pasaje no existe para BM25.</span></p>
+      <p class="co c1"><b>IDF: rareza.</b> <span>Una palabra que aparece en pocos pasajes pesa mucho; una que está en todos, casi nada. Acá vive la ventaja con siglas y jerga.</span></p>
+      <p class="co c2"><b>Frecuencia con techo.</b> <span>Repetir el término sube el puntaje, pero cada vez menos: <i>k</i><sub>1</sub> satura. Diez menciones no valen diez veces una.</span></p>
+      <p class="co c3"><b>Castigo por largo.</b> <span>Se compara el largo del pasaje contra el promedio: un pasaje largo no gana solo por tener más palabras. <i>b</i> regula cuánto.</span></p>
+    </div>
+
+    <p class="caption">Valores por defecto del motor: <i>k</i><sub>1</sub> = 1,2 &nbsp;·&nbsp; <i>b</i> = 0,75. El resultado es un puntaje sin techo: sirve para ordenar, no para comparar contra otra escala.</p>
+  </div>
+</section>
+
+<!-- ===================== 4 ===================== -->
+<section class="slide" aria-label="Diapositiva 4">
+  <div class="inner">
+    <p class="kicker">4 · Paso 2 de 3 · significado</p>
+    <h1>Vectores: cuán cerca apuntan dos textos</h1>
+
+    <div class="formula">
+      <span>cos(<i>q</i>,<i>p</i>)</span><span class="op">=</span>
+      <span class="frac">
+        <span class="n"><span class="p1"><i>q</i> &middot; <i>p</i></span></span>
+        <span class="d"><span class="p2">&Vert;<i>q</i>&Vert; &Vert;<i>p</i>&Vert;</span></span>
+      </span>
+      <span class="op">,</span>
+      <span class="p3"><i>q</i> = E<sub>pregunta</sub>(<i>q</i>)</span><span class="op">,</span>
+      <span class="p3"><i>p</i> = E<sub>pasaje</sub>(<i>p</i>)</span>
+      <span class="op">&isin;</span><span>&#8477;<sup>1024</sup></span>
+    </div>
+
+    <div class="pair" style="align-items:start">
+      <div>
+        <div class="callouts one">
+          <p class="co c1"><b>Producto punto: alineación.</b> <span>Mide cuánto apuntan en la misma dirección los dos vectores.</span></p>
+          <p class="co c2"><b>Dividido por las normas.</b> <span>Saca el largo de la ecuación: queda solo el ángulo. 1 es misma dirección, 0 es sin relación.</span></p>
+          <p class="co c3"><b>Dos codificadores, no uno.</b> <span>Jina codifica la pregunta y el pasaje con roles distintos. Una pregunta no es un pasaje corto: pedir y responder no se parecen.</span></p>
+          <p class="co"><b>Ninguna palabra entra en la cuenta.</b> <span>Por eso entiende la paráfrasis — y por eso una sigla rara, que casi no tiene lugar propio en el espacio, se diluye.</span></p>
+        </div>
+      </div>
+      <div>
+        <svg class="fig" viewBox="0 0 340 236" role="img" aria-label="Proyección en dos dimensiones del espacio de vectores con la pregunta y su vecindario">
+          <rect class="bx" x="6" y="6" width="328" height="224" rx="10"/>
+          <circle cx="150" cy="118" r="62" fill="#1d6a4a" opacity="0.07"/>
+          <circle cx="150" cy="118" r="62" fill="none" stroke="#1d6a4a" stroke-width="1.2" stroke-dasharray="4 3"/>
+          <g fill="#6c6b64">
+            <circle cx="112" cy="96" r="4.6"/><circle cx="178" cy="92" r="4.6"/>
+            <circle cx="132" cy="156" r="4.6"/><circle cx="192" cy="146" r="4.6"/>
+            <circle cx="96" cy="138" r="4.6"/>
+          </g>
+          <g fill="#93918a">
+            <circle cx="46" cy="44" r="4"/><circle cx="286" cy="52" r="4"/>
+            <circle cx="62" cy="196" r="4"/><circle cx="296" cy="186" r="4"/>
+            <circle cx="248" cy="212" r="4"/>
+          </g>
+          <path d="M150 104 l5.2 10.6 11.6 1.7 -8.4 8.2 2 11.6 -10.4 -5.5 -10.4 5.5 2 -11.6 -8.4 -8.2 11.6 -1.7 z" fill="#9d4a1c"/>
+          <text class="lbl-b" x="150" y="86" text-anchor="middle" fill="#9d4a1c">pregunta</text>
+          <text class="lbl-sm" x="150" y="196" text-anchor="middle" fill="#1d6a4a">vecinos más cercanos</text>
+          <text class="lbl-sm" x="20" y="222">pasajes lejanos: mismo índice, otro significado</text>
+        </svg>
+        <p class="caption">Dibujado en dos dimensiones. En realidad son 1024.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== 5 ===================== -->
+<section class="slide" aria-label="Diapositiva 5">
+  <div class="inner">
+    <p class="kicker">5 · Paso 3 de 3 · fusión</p>
+    <h1>RRF: se fusionan los puestos, no los puntajes</h1>
+    <p class="sub">Los dos puntajes no son comparables —&nbsp;BM25 no tiene techo, el coseno va de &minus;1 a 1&nbsp;—. Así que se tira el número y <b>se queda el puesto</b>.</p>
+
+    <div class="formula" style="font-size:1.8rem;padding:1.1rem">
+      <span>RRF(<i>p</i>)</span><span class="op">=</span>
+      <span class="sum"><span class="big p4">&Sigma;</span><span class="lim">&#8467; &isin; listas</span></span>
+      <span class="frac"><span class="n">1</span><span class="d"><i>k</i> + <span class="p1">rank<sub>&#8467;</sub>(<i>p</i>)</span></span></span>
+      <span class="op">,</span><span><i>k</i> = 60</span>
+    </div>
+
+    <div class="pair" style="gap:1.9rem;align-items:start">
+      <div>
+        <table>
+          <thead>
+            <tr><th>Pasaje</th><th>Puesto BM25</th><th>Puesto vector</th><th>RRF</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>A</td><td class="n">1</td><td class="n">30</td><td class="n">0,0275</td></tr>
+            <tr class="win"><td>B</td><td class="n">4</td><td class="n">2</td><td class="n">0,0318</td></tr>
+            <tr><td>C</td><td class="n">2</td><td class="n">12</td><td class="n">0,0300</td></tr>
+            <tr><td>D</td><td class="n dash">no aparece</td><td class="n">1</td><td class="n">0,0164</td></tr>
+          </tbody>
+        </table>
+        <p class="caption" style="text-align:left">Orden final: <b>B &gt; C &gt; A &gt; D</b>. B no fue primero en ninguna lista y gana igual. A fue primero en palabras y queda tercero. D fue primero en significado y queda último: solo una lista lo vio.</p>
+      </div>
+
+      <div>
+        <p class="rowlbl" style="margin-top:0">Lo que aporta cada puesto · 1/(60+rank)</p>
+        <div class="bars">
+          <span class="bl">1º</span><span class="bt" style="width:100%"></span><span class="bv">0,0164</span>
+          <span class="bl">2º</span><span class="bt" style="width:98%"></span><span class="bv">0,0161</span>
+          <span class="bl">5º</span><span class="bt" style="width:94%"></span><span class="bv">0,0154</span>
+          <span class="bl">10º</span><span class="bt" style="width:87%"></span><span class="bv">0,0143</span>
+          <span class="bl">30º</span><span class="bt" style="width:68%"></span><span class="bv">0,0111</span>
+          <span class="bl">100º</span><span class="bt" style="width:38%"></span><span class="bv">0,0063</span>
+        </div>
+        <div class="callouts one" style="margin-top:1.2rem">
+          <p class="co c4"><b>Por qué <i>k</i> = 60.</b> <span>Achata la punta: el primer puesto aporta casi lo mismo que el segundo. Ninguna lista puede imponer su favorito sola.</span></p>
+          <p class="co c1"><b>Aparecer en las dos suma dos veces.</b> <span>Gana el consenso. Un pasaje que las dos técnicas ponen razonablemente arriba le gana al que una sola puso primero.</span></p>
+          <p class="co"><b>Si falta una lista, no hay fusión.</b> <span>Cuando no hay vector para la pregunta queda solo BM25: la búsqueda sigue respondiendo, con el punto ciego de las palabras.</span></p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== 6 ===================== -->
+<section class="slide" aria-label="Diapositiva 6">
+  <div class="inner">
+    <p class="kicker">6 · El mismo corpus, dos preguntas</p>
+    <h1>Por qué en una gana la palabra y en la otra el significado</h1>
+    <p class="sub">Las dos preguntas apuntan al <b>mismo</b> pasaje sobre poblaciones sintéticas. Lo que cambia es si hay tokens en común.</p>
+
+    <div class="pair" style="gap:1.9rem;align-items:start">
+
+      <div class="box t-words">
+        <p class="q">«¿Qué trabajos aplican <b>IPF</b>?»</p>
+
+        <p class="rowlbl">Tokens de la pregunta</p>
+        <div class="chips">
+          <span class="chip">qué</span><span class="chip">trabajos</span><span class="chip">aplican</span><span class="chip hit">IPF</span>
+        </div>
+
+        <p class="rowlbl">Tokens del pasaje</p>
+        <div class="chips">
+          <span class="chip hit">IPF</span><span class="chip">converge</span><span class="chip">marginal</span><span class="chip">totals</span><span class="chip">iterations</span>
+        </div>
+
+        <p class="verdict">
+          <b>Gana la palabra.</b> «IPF» aparece en muy pocos pasajes, así que su IDF es enorme:
+          un solo token que coincide ya levanta el puntaje por encima de todo lo demás.<br>
+          <b>El significado pierde</b> porque tres letras raras casi no tienen posición propia en el espacio.
+          El vector de la pregunta termina dominado por «qué trabajos aplican», que no distingue nada.
+        </p>
+      </div>
+
+      <div class="box t-meaning">
+        <p class="q">«¿Cómo se arma una población artificial que respete los totales del censo?»</p>
+
+        <p class="rowlbl">Tokens de la pregunta</p>
+        <div class="chips">
+          <span class="chip">arma</span><span class="chip near">población</span><span class="chip near">artificial</span><span class="chip">respete</span><span class="chip near">totales</span><span class="chip near">censo</span>
+        </div>
+
+        <p class="rowlbl">Tokens del pasaje</p>
+        <div class="chips">
+          <span class="chip near">synthetic</span><span class="chip near">population</span><span class="chip">fitting</span><span class="chip near">marginal</span><span class="chip near">totals</span>
+        </div>
+
+        <p class="verdict">
+          <b>La palabra pierde:</b> cero tokens en común. La suma de BM25 da cero y el pasaje
+          <b>no llega ni a ser candidato</b>.<br>
+          <b>Gana el significado</b> porque «población artificial» y «synthetic population»,
+          «totales del censo» y «marginal totals» caen cerca en el espacio aprendido.
+          El parentesco está en la idea, no en la cadena de caracteres.
+        </p>
+      </div>
+    </div>
+
+    <p class="caption">Ninguna de las dos preguntas se responde bien con una sola técnica. Eso es exactamente lo que resuelve la fusión.</p>
+  </div>
+</section>
+
+<!-- ===================== 7 ===================== -->
+<section class="slide" aria-label="Diapositiva 7">
+  <div class="inner">
+    <p class="kicker">7 · Dónde vive cada cosa</p>
+    <h1>El mismo modelo se usa dos veces, en dos momentos</h1>
+    <p class="sub">Esta es la decisión de arquitectura que hace que todo lo anterior funcione: los vectores se calculan <b>una vez por pasaje</b> al ingestar, y <b>una vez por pregunta</b> al consultar. Se comparan contra el mismo espacio.</p>
+
+    <div style="display:grid;gap:1.1rem" class="lanes">
+      <div class="lane">
+        <p class="when">Al ingestar · una vez por documento</p>
+        <div class="flowrow">
+          <div class="cell"><b>Documento</b>Entra etiquetado por dominio.</div>
+          <span class="arrow"></span>
+          <div class="cell"><b>Se parte</b>Pasajes con solapamiento.</div>
+          <span class="arrow"></span>
+          <div class="cell cell--jina"><b>Jina</b>Codifica el pasaje.</div>
+          <span class="arrow"></span>
+          <div class="cell cell--os"><b>Índice</b>Guarda texto y vector en el mismo registro.</div>
+        </div>
+      </div>
+
+      <div class="lane">
+        <p class="when">Al consultar · una vez por pregunta</p>
+        <div class="flowrow">
+          <div class="cell"><b>Pregunta</b>Llega con su alcance.</div>
+          <span class="arrow"></span>
+          <div class="cell cell--jina"><b>Jina</b>Codifica la pregunta, con el otro rol.</div>
+          <span class="arrow"></span>
+          <div class="cell cell--os"><b>Un solo motor</b>Corre BM25, corre el vecindario vectorial y fusiona con RRF.</div>
+          <span class="arrow"></span>
+          <div class="cell"><b>Pasajes</b>Una lista ordenada.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="callouts" style="margin-top:1.3rem">
+      <p class="co c3"><b>Un motor, no dos.</b> <span>Palabras, vectores y fusión ocurren adentro del mismo buscador. No hay que mantener dos sistemas ni explicar por qué no coinciden.</span></p>
+      <p class="co c2"><b>El mismo modelo en los dos lados.</b> <span>Si cambia el modelo de embeddings, hay que recalcular todo el índice. Las dos puntas tienen que hablar el mismo espacio.</span></p>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== 8 ===================== -->
+<section class="slide" aria-label="Diapositiva 8">
+  <div class="inner">
+    <p class="kicker">8 · LangGraph</p>
+    <h1>Un agente es una máquina de estados sobre la búsqueda</h1>
+    <p class="sub">No es un prompt más largo. Es un <b>grafo</b>: nodos que deciden, aristas condicionales y un ciclo acotado. Cada nodo es una llamada al modelo con una sola tarea y una respuesta de forma fija.</p>
+
+    <svg class="fig" viewBox="0 0 760 188" role="img" aria-label="Grafo del agente: guardrail, búsqueda, calificación, reformulación y redacción">
+      <defs>
+        <marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+          <path d="M0 0 L8 4 L0 8 z" fill="#b9b6ad"/>
+        </marker>
+      </defs>
+      <g stroke="#b9b6ad" stroke-width="1.5" fill="none" marker-end="url(#ah)">
+        <path d="M66 54 L104 54"/>
+        <path d="M212 54 L250 54"/>
+        <path d="M358 54 L396 54"/>
+        <path d="M504 54 L542 54"/>
+        <path d="M160 70 L160 108"/>
+        <path d="M450 70 C450 140 300 148 190 148 L190 148"/>
+        <path d="M160 148 C120 148 120 100 120 76" />
+      </g>
+
+      <rect class="bx" x="20" y="38" width="46" height="32" rx="16"/>
+      <text class="lbl-sm" x="43" y="58" text-anchor="middle">inicio</text>
+
+      <rect class="bx" x="104" y="34" width="108" height="40" rx="7" style="stroke:var(--warn)"/>
+      <text class="lbl-b" x="158" y="50" text-anchor="middle">guardrail</text>
+      <text class="lbl-sm" x="158" y="64" text-anchor="middle">¿es del corpus?</text>
+
+      <rect class="bx" x="250" y="34" width="108" height="40" rx="7" style="stroke:var(--fuse)"/>
+      <text class="lbl-b" x="304" y="50" text-anchor="middle">buscar</text>
+      <text class="lbl-sm" x="304" y="64" text-anchor="middle">híbrida · pasajes</text>
+
+      <rect class="bx" x="396" y="34" width="108" height="40" rx="7" style="stroke:var(--words)"/>
+      <text class="lbl-b" x="450" y="50" text-anchor="middle">calificar</text>
+      <text class="lbl-sm" x="450" y="64" text-anchor="middle">¿alcanzan?</text>
+
+      <rect class="bx" x="542" y="34" width="108" height="40" rx="7"/>
+      <text class="lbl-b" x="596" y="50" text-anchor="middle">redactar</text>
+      <text class="lbl-sm" x="596" y="64" text-anchor="middle">solo con esos pasajes</text>
+
+      <rect class="bx" x="676" y="38" width="46" height="32" rx="16"/>
+      <text class="lbl-sm" x="699" y="58" text-anchor="middle">fin</text>
+      <path d="M650 54 L669 54" stroke="#b9b6ad" stroke-width="1.5" fill="none" marker-end="url(#ah)"/>
+
+      <rect class="bx" x="104" y="110" width="112" height="34" rx="7"/>
+      <text class="lbl" x="160" y="131" text-anchor="middle">fuera de alcance</text>
+
+      <rect class="bx" x="190" y="130" width="112" height="36" rx="7" style="stroke:var(--meaning)"/>
+      <text class="lbl-b" x="246" y="146" text-anchor="middle">reformular</text>
+      <text class="lbl-sm" x="246" y="159" text-anchor="middle">y buscar otra vez</text>
+
+      <text class="lbl-sm" x="178" y="92" fill="#8a6d1f">puntaje &lt; umbral</text>
+      <text class="lbl-sm" x="462" y="92" fill="#1a5fa3">no alcanzan</text>
+      <text class="lbl-sm" x="522" y="30" fill="#1a5fa3">alcanzan</text>
+      <text class="lbl-sm" x="228" y="30" fill="#8a6d1f">&ge; umbral</text>
+    </svg>
+
+    <div class="nodes" style="margin-top:1.1rem">
+      <div class="node"><span class="nm">guardrail</span><p>Puntúa de 0 a 100 si la pregunta corresponde al corpus. <span>Por debajo del umbral corta ahí y lo dice, en lugar de inventar con pasajes que no vienen al caso.</span></p></div>
+      <div class="node"><span class="nm">calificar</span><p>Lee los pasajes que volvieron y dictamina si sirven para responder. <span>Es el control de calidad de la búsqueda, hecho antes de redactar.</span></p></div>
+      <div class="node"><span class="nm">reformular</span><p>Reescribe la pregunta con otras palabras y vuelve a buscar. <span>El ciclo está acotado: dos intentos y se responde con lo que haya.</span></p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== 9 ===================== -->
+<section class="slide" aria-label="Diapositiva 9">
+  <div class="inner">
+    <p class="kicker">9 · Langfuse</p>
+    <h1>Si no queda registrado, no se puede mejorar</h1>
+    <p class="sub">LangGraph <b>decide</b>. Langfuse <b>registra</b>. Cada corrida deja un árbol de pasos con sus entradas, sus salidas y sus tiempos, bajo un identificador único.</p>
+
+    <div class="pair" style="gap:1.9rem;align-items:start">
+      <div>
+        <div class="tree">
+          <div class="tr"><span class="root">corrida del agente</span><span class="val">4,1 s</span></div>
+          <div class="tr"><span class="kid">guardrail</span><span class="val">puntaje 85 · 0,4 s</span></div>
+          <div class="tr"><span class="kid">búsqueda híbrida</span><span class="val">8 pasajes · 0,2 s</span></div>
+          <div class="tr"><span class="kid">calificar</span><span class="val">relevantes · 0,6 s</span></div>
+          <div class="tr"><span class="kid">redactar</span><span class="val">2,9 s</span></div>
+        </div>
+        <p class="caption" style="text-align:left">El recorrido completo, paso por paso. Incluye <b>qué pasajes</b> entraron al prompt final.</p>
+      </div>
+
+      <div class="callouts one">
+        <p class="co c1"><b>Separa dos culpas distintas.</b> <span>Una respuesta mala puede venir de que la búsqueda trajo el pasaje equivocado, o de que el modelo redactó mal teniendo el pasaje correcto. En el árbol se ve cuál de las dos fue.</span></p>
+        <p class="co c2"><b>Una nota humana sobre la corrida.</b> <span>Quien lee la respuesta le pone un puntaje, y queda pegado a ese identificador. No es una opinión suelta: apunta a un recorrido concreto.</span></p>
+        <p class="co c3"><b>Deja de ser anecdótico.</b> <span>Con muchas corridas puntuadas se puede medir si un cambio —&nbsp;otro modelo, otro umbral, otro alcance&nbsp;— mejoró o empeoró. Es la diferencia entre evaluar y opinar.</span></p>
+      </div>
+    </div>
+
+    <p class="note" style="margin-top:1.2rem">
+      <b>La distinción que importa:</b> uno es control de flujo, el otro es observabilidad.
+      Sin Langfuse el agente sigue funcionando, pero a ciegas. Langfuse no reemplaza al agente: lo mira.
+    </p>
+  </div>
+</section>
+
+<!-- ===================== 10 ===================== -->
+<section class="slide" aria-label="Diapositiva 10">
+  <div class="inner">
+    <p class="kicker">10 · Qué se lleva</p>
+    <h1>Tres ideas</h1>
+
+    <ol class="takeaways">
+      <li><p>Híbrido es precisión de términos más recuerdo de paráfrasis.
+        <span class="s">Y se fusiona por puesto, porque los puntajes de las dos técnicas no son comparables.</span></p></li>
+      <li><p>El stack separa buscar de redactar.
+        <span class="s">Buscar es el motor y el modelo de embeddings. Redactar es el modelo de lenguaje, local o remoto. Se cambian por separado.</span></p></li>
+      <li><p>Un agente no es un chat más largo: es un control sobre la búsqueda.
+        <span class="s">Decide si la pregunta corresponde, revisa si los pasajes alcanzan, reintenta una vez — y queda registrado, así que se puede auditar.</span></p></li>
+    </ol>
+
+    <p class="lead">La calidad de la respuesta depende de qué pasaje se encontró, no solo de qué modelo redacta.</p>
+  </div>
+</section>
+
+<div class="dots" role="tablist" aria-label="Ir a diapositiva"></div>
+
+<nav class="controls" aria-label="Navegación">
+  <button id="prev" aria-label="Anterior">&#8592;</button>
+  <span class="counter" id="counter">1 / 10</span>
+  <button id="next" aria-label="Siguiente">&#8594;</button>
+</nav>
+
+<script>
+  var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
+  var prev = document.getElementById('prev');
+  var next = document.getElementById('next');
+  var counter = document.getElementById('counter');
+  var dotWrap = document.querySelector('.dots');
+  var i = 0;
+
+  slides.forEach(function (_, n) {
+    var d = document.createElement('button');
+    d.setAttribute('role', 'tab');
+    d.setAttribute('aria-label', 'Diapositiva ' + (n + 1));
+    d.addEventListener('click', function () { go(n); });
+    dotWrap.appendChild(d);
+  });
+  var dots = Array.prototype.slice.call(dotWrap.children);
+
+  function go(n) {
+    i = Math.max(0, Math.min(slides.length - 1, n));
+    slides.forEach(function (s, k) {
+      s.classList.toggle('is-active', k === i);
+      s.setAttribute('aria-hidden', k === i ? 'false' : 'true');
+    });
+    dots.forEach(function (d, k) {
+      d.classList.toggle('is-on', k === i);
+      d.setAttribute('aria-selected', k === i ? 'true' : 'false');
+    });
+    counter.textContent = (i + 1) + ' / ' + slides.length;
+    prev.disabled = i === 0;
+    next.disabled = i === slides.length - 1;
+    if (location.hash !== '#' + (i + 1)) history.replaceState(null, '', '#' + (i + 1));
+  }
+
+  prev.addEventListener('click', function () { go(i - 1); });
+  next.addEventListener('click', function () { go(i + 1); });
+
+  document.addEventListener('keydown', function (e) {
+    var k = e.key;
+    if (k === 'ArrowRight' || k === 'ArrowDown' || k === 'PageDown' || k === ' ') { go(i + 1); e.preventDefault(); }
+    else if (k === 'ArrowLeft' || k === 'ArrowUp' || k === 'PageUp') { go(i - 1); e.preventDefault(); }
+    else if (k === 'Home') { go(0); e.preventDefault(); }
+    else if (k === 'End') { go(slides.length - 1); e.preventDefault(); }
+  });
+
+  var start = parseInt((location.hash || '').replace('#', ''), 10);
+  go(isNaN(start) ? 0 : start - 1);
+</script>
+</body>
+</html>

@@ -5,8 +5,9 @@ from datetime import timedelta
 from typing import Optional
 
 import redis
-from src.config import RedisSettings
+from src.config import RedisSettings, Settings
 from src.schemas.api.ask import AskRequest, AskResponse
+from src.services.llm.backends import resolve_llm_target
 
 logger = logging.getLogger(__name__)
 
@@ -14,16 +15,38 @@ logger = logging.getLogger(__name__)
 class CacheClient:
     """Redis-based exact match cache for RAG queries."""
 
-    def __init__(self, redis_client: redis.Redis, settings: RedisSettings):
+    def __init__(self, redis_client: redis.Redis, settings: RedisSettings, app_settings: Optional[Settings] = None):
+        """
+        :param app_settings: Full settings, used to key on the resolved LLM
+            target. Without them the key falls back to the raw request fields.
+        """
         self.redis = redis_client
         self.settings = settings
+        self.app_settings = app_settings
         self.ttl = timedelta(hours=settings.ttl_hours)
+
+    def _llm_key(self, request: AskRequest) -> str:
+        """The generation target the request will actually use.
+
+        A request without ``llm_backend`` / ``model`` follows ``LLM_BACKEND`` and
+        the backend's default model. Keying on the raw fields would let an
+        answer cached under the old default be served after that default
+        changes, so the key uses the resolved ``backend/model`` label.
+        """
+        if self.app_settings is not None:
+            try:
+                return resolve_llm_target(self.app_settings, request.model, request.llm_backend).label
+            except Exception:
+                # The request will be rejected later with the real error;
+                # keep a deterministic key from the raw fields meanwhile.
+                pass
+        return f"{request.llm_backend}/{request.model}"
 
     def _generate_cache_key(self, request: AskRequest) -> str:
         """Generate exact cache key based on request parameters."""
         key_data = {
             "query": request.query,
-            "model": request.model,
+            "llm": self._llm_key(request),
             "top_k": request.top_k,
             "use_hybrid": request.use_hybrid,
             "categories": sorted(request.categories) if request.categories else [],

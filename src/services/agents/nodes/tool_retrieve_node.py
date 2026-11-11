@@ -8,9 +8,11 @@ from typing import Any, Dict, List
 
 from langchain_core.messages import ToolMessage
 from langgraph.runtime import Runtime
+from src.schemas.api.citation import citation_dicts
 
 from ..context import Context
 from ..retrieval import (
+    documents_to_citations,
     documents_to_source_items,
     format_documents_for_context,
     search_papers_as_documents,
@@ -47,11 +49,12 @@ async def ainvoke_tool_retrieve_step(
                 )
             ],
             "relevant_sources": [],
-            "metadata": {**(state.get("metadata") or {}), "chunks_retrieved": 0},
+            "metadata": {**(state.get("metadata") or {}), "chunks_retrieved": 0, "citations": []},
         }
 
     tool_messages: List[ToolMessage] = []
     all_sources = []
+    all_citations = []
     total_chunks = 0
 
     for call in tool_calls:
@@ -81,6 +84,8 @@ async def ainvoke_tool_retrieve_step(
         )
         total_chunks += len(documents)
         all_sources.extend(documents_to_source_items(documents))
+        # One citation per chunk; unlike sources these are not deduped by document
+        all_citations.extend(documents_to_citations(documents))
         tool_messages.append(
             ToolMessage(
                 content=format_documents_for_context(documents),
@@ -103,6 +108,10 @@ async def ainvoke_tool_retrieve_step(
 
     metadata = dict(state.get("metadata") or {})
     metadata["chunks_retrieved"] = total_chunks
+    # Carried on the existing metadata channel so the graph schema is untouched.
+    # A rewrite loop re-runs this node, so these always describe the retrieval
+    # the answer was actually written from.
+    metadata["citations"] = citation_dicts(all_citations)
 
     return {
         "messages": tool_messages,

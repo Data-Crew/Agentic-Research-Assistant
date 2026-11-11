@@ -152,6 +152,8 @@ Instructions:
 - If the documents don't contain enough information to fully answer the question, acknowledge this and do not guess
 - Distinguish between rules that apply to specific years/versions and general guidance
 - Do NOT make up information or cite documents not in the retrieved context
+- If the user asks for concepts, topics, or a list of main ideas, return named concept classes with short, specific descriptions. Avoid dumping every procedural rule; focus on the most relevant concepts.
+- If the user asks for a structured artifact (e.g., a curation protocol in YAML + markdown), output exactly the requested format and keep prose to a minimum.
 
 Answer:"""
 

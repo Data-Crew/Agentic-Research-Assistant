@@ -30,8 +30,8 @@ definition of the feature.
 
 | Profile family | Domain inside the family | Path |
 |---|---|---|
-| scientific | `synthetic-population` | `/home/federico/Downloads/Methodology_to_match_distributions_of_both_househo.pdf` |
-| operational | `irs-2025` | `/home/federico/Downloads/p596.pdf` |
+| scientific | `synthetic-population` | `data/ingest_pdfs/scientific/Methodology_to_match_distributions_of_both_househo.pdf` |
+| operational | `irs-2025` | `data/ingest_pdfs/operational/p596.pdf` |
 
 Use these paths in docs, example queries, EXAMPLE-INVOCATION files, and the
 post-change test checklist.
@@ -197,7 +197,7 @@ Scientific family (Ye 2009 → domain `synthetic-population`):
 ```bash
 uv run python tools/ingest_local.py \
   --profile scientific \
-  --pdf /home/federico/Downloads/Methodology_to_match_distributions_of_both_househo.pdf \
+  --pdf data/ingest_pdfs/scientific/Methodology_to_match_distributions_of_both_househo.pdf \
   --domains synthetic-population \
   --doc-id ye-2009-ipu \
   --dry-run
@@ -206,7 +206,7 @@ POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432
 OPENSEARCH__HOST=http://localhost:9200 \
 uv run python tools/ingest_local.py \
   --profile scientific \
-  --pdf /home/federico/Downloads/Methodology_to_match_distributions_of_both_househo.pdf \
+  --pdf data/ingest_pdfs/scientific/Methodology_to_match_distributions_of_both_househo.pdf \
   --domains synthetic-population \
   --doc-id ye-2009-ipu
 ```
@@ -218,7 +218,7 @@ Operational family (Pub 596 → domain `irs-2025`):
 ```bash
 uv run python tools/ingest_local.py \
   --profile operational \
-  --pdf /home/federico/Downloads/p596.pdf \
+  --pdf data/ingest_pdfs/operational/p596.pdf \
   --domains irs-2025 \
   --doc-id irs:p596-2025 \
   --dry-run
@@ -227,7 +227,7 @@ POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432
 OPENSEARCH__HOST=http://localhost:9200 \
 uv run python tools/ingest_local.py \
   --profile operational \
-  --pdf /home/federico/Downloads/p596.pdf \
+  --pdf data/ingest_pdfs/operational/p596.pdf \
   --domains irs-2025 \
   --doc-id irs:p596-2025
 ```
@@ -425,14 +425,14 @@ operational has no DAG yet, scientific DAG is unchanged, `domains` union
 semantics, and that FAA would be the same family with another domain tag.
 
 1. **SCIENTIFIC-YE-2009** — family scientific, PDF
-   `/home/federico/Downloads/Methodology_to_match_distributions_of_both_househo.pdf`,
+   `data/ingest_pdfs/scientific/Methodology_to_match_distributions_of_both_househo.pdf`,
    `domains: synthetic-population`, `doc-id: ye-2009-ipu`, `ingest: yes` only
    if asked, then curl with `ye-2009-ipu` and with `synthetic-population`.
 2. **SCIENTIFIC-DIRECTORY** — `--dir`, include/exclude or manifest, dry-run
    first (example dir `/home/federico/Downloads` with
    `--include Methodology_to_match_distributions_of_both_househo.pdf`).
 3. **OPERATIONAL-IRS** — family operational,
-   `/home/federico/Downloads/p596.pdf`, `irs-2025` + `irs:p596-2025`, note
+   `data/ingest_pdfs/operational/p596.pdf`, `irs-2025` + `irs:p596-2025`, note
    guardrail and max-pages, two curls.
 4. **OPERATIONAL-DIRECTORY** — folder of IRS PDFs, exclude drafts, **same
    family**, dry-run, then optional ingest.

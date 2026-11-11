@@ -1,11 +1,14 @@
 """Tests for agentic RAG node functions using Runtime[Context] pattern."""
 
+import httpx
 import pytest
 from unittest.mock import AsyncMock, Mock
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.runtime import Runtime
 
+from src.exceptions import LLMException
 from src.services.agents.nodes import (
+    ainvoke_guardrail_step,
     ainvoke_retrieve_step,
     ainvoke_grade_documents_step,
     ainvoke_rewrite_query_step,
@@ -14,7 +17,8 @@ from src.services.agents.nodes import (
     continue_after_guardrail,
 )
 from src.services.agents.nodes.utils import get_latest_query, get_latest_context
-from src.services.agents.models import GuardrailScoring, GradeDocuments
+from src.services.agents.models import GradeDocuments, GuardrailScoring
+from src.services.agents.nodes.rewrite_query_node import QueryRewriteOutput
 from src.services.agents.state import AgentState
 
 
@@ -102,7 +106,7 @@ class TestGradeDocumentsNode:
             binary_score="yes",
             reasoning="Document discusses transformers which is relevant"
         ))
-        test_context.ollama_client.create_llm = Mock(return_value=mock_llm)
+        test_context.llm_client.get_structured_model = Mock(return_value=mock_llm)
 
         state: AgentState = {
             "messages": [sample_human_message, sample_tool_message],
@@ -123,7 +127,7 @@ class TestGradeDocumentsNode:
             binary_score="no",
             reasoning="Document is not relevant to the query"
         ))
-        test_context.ollama_client.create_llm = Mock(return_value=mock_llm)
+        test_context.llm_client.get_structured_model = Mock(return_value=mock_llm)
 
         state: AgentState = {
             "messages": [sample_human_message, sample_tool_message],
@@ -144,10 +148,11 @@ class TestRewriteQueryNode:
     async def test_rewrite_query_success(self, test_context, sample_human_message):
         """Test query rewriting with LLM."""
         mock_llm = Mock()
-        mock_llm.ainvoke = AsyncMock(return_value=Mock(
-            content="What are the key concepts in transformer neural network architectures?"
+        mock_llm.ainvoke = AsyncMock(return_value=QueryRewriteOutput(
+            rewritten_query="What are the key concepts in transformer neural network architectures?",
+            reasoning="Expanded the question with domain terms",
         ))
-        test_context.ollama_client.create_llm = Mock(return_value=mock_llm)
+        test_context.llm_client.get_structured_model = Mock(return_value=mock_llm)
 
         state: AgentState = {
             "messages": [sample_human_message],
@@ -174,7 +179,7 @@ class TestGenerateAnswerNode:
         mock_llm.ainvoke = AsyncMock(return_value=Mock(
             content="Based on the papers, transformers are neural network architectures."
         ))
-        test_context.ollama_client.create_llm = Mock(return_value=mock_llm)
+        test_context.llm_client.get_langchain_model = Mock(return_value=mock_llm)
 
         state: AgentState = {
             "messages": [sample_human_message, sample_tool_message],
@@ -200,7 +205,7 @@ class TestOutOfScopeNode:
         mock_llm.ainvoke = AsyncMock(return_value=Mock(
             content="I'm designed to help with AI research papers."
         ))
-        test_context.ollama_client.create_llm = Mock(return_value=mock_llm)
+        test_context.llm_client.get_langchain_model = Mock(return_value=mock_llm)
 
         state: AgentState = {
             "messages": [sample_human_message],
@@ -250,3 +255,74 @@ class TestNodeUtils:
         context = get_latest_context(messages)
 
         assert context == ""
+
+
+class TestBackendFailuresAreNotDisguised:
+    """An outage must surface as an error, not as a plausible answer."""
+
+    @staticmethod
+    def runtime(context):
+        runtime = Mock(spec=Runtime)
+        runtime.context = context
+        return runtime
+
+    @staticmethod
+    def failing_llm(error=None):
+        llm = Mock()
+        llm.ainvoke = AsyncMock(side_effect=error or httpx.ConnectError("proxy timeout 524"))
+        return llm
+
+    async def test_guardrail_does_not_turn_an_outage_into_out_of_scope(self, test_context, sample_human_message):
+        test_context.llm_client.get_structured_model = Mock(return_value=self.failing_llm())
+        state = {"messages": [sample_human_message]}
+
+        with pytest.raises(LLMException, match="524"):
+            await ainvoke_guardrail_step(state, self.runtime(test_context))
+
+    async def test_guardrail_keeps_its_fallback_for_unusable_output(self, test_context, sample_human_message):
+        llm = self.failing_llm(ValueError("not valid JSON"))
+        test_context.llm_client.get_structured_model = Mock(return_value=llm)
+
+        result = await ainvoke_guardrail_step({"messages": [sample_human_message]}, self.runtime(test_context))
+
+        assert result["guardrail_result"].score == 50
+
+    async def test_guardrail_rejects_a_missing_score(self, test_context, sample_human_message):
+        llm = Mock()
+        llm.ainvoke = AsyncMock(return_value=None)
+        test_context.llm_client.get_structured_model = Mock(return_value=llm)
+
+        with pytest.raises(LLMException, match="no guardrail score"):
+            await ainvoke_guardrail_step({"messages": [sample_human_message]}, self.runtime(test_context))
+
+    async def test_grading_does_not_hide_an_outage(self, test_context, sample_human_message, sample_tool_message):
+        test_context.llm_client.get_structured_model = Mock(return_value=self.failing_llm())
+        state = {"messages": [sample_human_message, sample_tool_message], "retrieval_attempts": 1}
+
+        with pytest.raises(LLMException):
+            await ainvoke_grade_documents_step(state, self.runtime(test_context))
+
+    async def test_rewrite_does_not_hide_an_outage(self, test_context, sample_human_message):
+        test_context.llm_client.get_structured_model = Mock(return_value=self.failing_llm())
+        state = {"messages": [sample_human_message], "retrieval_attempts": 1}
+
+        with pytest.raises(LLMException):
+            await ainvoke_rewrite_query_step(state, self.runtime(test_context))
+
+    async def test_generate_does_not_apologize_for_an_outage(
+        self, test_context, sample_human_message, sample_tool_message
+    ):
+        test_context.llm_client.get_langchain_model = Mock(return_value=self.failing_llm())
+        state = {"messages": [sample_human_message, sample_tool_message], "retrieval_attempts": 1}
+
+        with pytest.raises(LLMException, match="524"):
+            await ainvoke_generate_answer_step(state, self.runtime(test_context))
+
+    async def test_generate_rejects_an_empty_answer(self, test_context, sample_human_message, sample_tool_message):
+        llm = Mock()
+        llm.ainvoke = AsyncMock(return_value=Mock(content=""))
+        test_context.llm_client.get_langchain_model = Mock(return_value=llm)
+        state = {"messages": [sample_human_message, sample_tool_message], "retrieval_attempts": 1}
+
+        with pytest.raises(LLMException, match="without writing any text"):
+            await ainvoke_generate_answer_step(state, self.runtime(test_context))

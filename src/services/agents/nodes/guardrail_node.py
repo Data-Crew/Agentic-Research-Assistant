@@ -3,6 +3,8 @@ import time
 from typing import Dict, Literal
 
 from langgraph.runtime import Runtime
+from src.exceptions import LLMException
+from src.services.llm.base import raise_if_backend_failure
 
 from ..context import Context
 from ..models import GuardrailScoring
@@ -80,18 +82,18 @@ async def ainvoke_guardrail_step(
         # Create guardrail prompt from template
         guardrail_prompt = build_guardrail_prompt(question=query, domains=runtime.context.domains)
 
-        # Get LLM from runtime context
-        llm = runtime.context.ollama_client.get_langchain_model(
+        # Structured LLM from the backend resolved for this request
+        structured_llm = runtime.context.llm_client.get_structured_model(
             model=runtime.context.model_name,
+            schema=GuardrailScoring,
             temperature=0.0,
         )
-
-        # Create structured output LLM for guardrail scoring
-        structured_llm = llm.with_structured_output(GuardrailScoring)
 
         # Invoke LLM for guardrail evaluation
         logger.info("Invoking LLM for guardrail validation")
         response = await structured_llm.ainvoke(guardrail_prompt)
+        if response is None:
+            raise LLMException("The model returned no guardrail score")
 
         logger.info(f"Guardrail result - Score: {response.score}, Reason: {response.reason}")
 
@@ -112,6 +114,8 @@ async def ainvoke_guardrail_step(
             )
 
     except Exception as e:
+        # An outage must not read as "your question is out of scope"
+        raise_if_backend_failure(e, f"{runtime.context.llm_backend.value}/{runtime.context.model_name}")
         logger.error(f"LLM guardrail validation failed: {e}, falling back to default")
 
         # Fallback to a conservative default if LLM fails

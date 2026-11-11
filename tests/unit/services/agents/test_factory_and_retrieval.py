@@ -4,20 +4,32 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from src.config import DGXSettings, Settings
 from src.services.agents.factory import make_agentic_rag_service
 from src.services.agents.retrieval import search_papers_as_documents
+from src.services.llm.registry import LLMClientRegistry
+
+
+def _registry() -> LLMClientRegistry:
+    """Real registry over a mocked Ollama client, with the DGX switched off.
+
+    Set explicitly so the result does not depend on the developer's .env.
+    """
+    return LLMClientRegistry(
+        ollama_client=Mock(),
+        settings=Settings(dgx=DGXSettings(api_url="", api_key="", model="")),
+    )
 
 
 class TestMakeAgenticRagServiceFactory:
-    def test_accepts_model_kwarg_from_settings(self):
-        """dependencies.py passes model=settings.ollama_model — must not TypeError."""
+    def test_accepts_model_kwarg_to_pin_one_model(self):
+        """An explicit model kwarg pins the model for every request."""
         opensearch = Mock()
-        ollama = Mock()
         embeddings = Mock()
 
         service = make_agentic_rag_service(
             opensearch_client=opensearch,
-            ollama_client=ollama,
+            llm_registry=_registry(),
             embeddings_client=embeddings,
             langfuse_tracer=None,
             model="llama3.2:1b",
@@ -29,13 +41,14 @@ class TestMakeAgenticRagServiceFactory:
         assert service.graph_config.top_k == 3
         assert service.graph_config.use_hybrid is True
 
-    def test_model_optional_uses_graph_default(self):
+    def test_model_optional_defers_to_backend_default(self):
+        """Without a model kwarg, each request resolves its own backend default."""
         service = make_agentic_rag_service(
             opensearch_client=Mock(),
-            ollama_client=Mock(),
+            llm_registry=_registry(),
             embeddings_client=Mock(),
         )
-        assert service.graph_config.model  # GraphConfig default
+        assert service.graph_config.model is None
 
 
 class TestSearchPapersDomainsFilter:
@@ -101,11 +114,10 @@ class TestSearchPapersDomainsFilter:
         }
         embeddings = Mock()
         embeddings.embed_query = AsyncMock(return_value=[0.1] * 8)
-        ollama = Mock()
         # Guardrail + grade + generate need langchain model; stub via graph.ainvoke instead
         service = AgenticRAGService(
             opensearch_client=opensearch,
-            ollama_client=ollama,
+            llm_registry=_registry(),
             embeddings_client=embeddings,
             langfuse_tracer=None,
             graph_config=GraphConfig(model="llama3.2:1b", top_k=3),
@@ -155,6 +167,8 @@ class TestSearchPapersDomainsFilter:
         assert ctx.top_k == 3
         assert ctx.use_hybrid is True
         assert ctx.model_name == "llama3.2:1b"
+        assert ctx.llm_backend.value == "ollama"
+        assert ctx.llm_client is service.llm_registry.client_for(ctx.llm_backend)
         assert result["chunks_used"] == 1
         assert result["sources"] == ["https://arxiv.org/pdf/1905.00001.pdf"]
         assert result.get("trace_id") is None
@@ -189,7 +203,7 @@ class TestAskReturnsLangfuseTraceId:
 
         service = AgenticRAGService(
             opensearch_client=Mock(),
-            ollama_client=Mock(),
+            llm_registry=_registry(),
             embeddings_client=Mock(),
             langfuse_tracer=langfuse,
             graph_config=GraphConfig(model="llama3.2:1b"),
@@ -216,3 +230,93 @@ class TestAskReturnsLangfuseTraceId:
         assert result["trace_id"] == "lf-trace-abc123"
         langfuse.get_trace_id.assert_called()
         langfuse.flush.assert_called()
+
+
+class TestNodesFollowTheRequestedBackend:
+    """The graph must not be pinned to a local Ollama."""
+
+    @staticmethod
+    def _service(settings):
+        """Service over a registry built from the given settings."""
+        from src.services.agents.agentic_rag import AgenticRAGService
+        from src.services.agents.config import GraphConfig
+
+        return AgenticRAGService(
+            opensearch_client=Mock(),
+            llm_registry=LLMClientRegistry(ollama_client=Mock(), settings=settings),
+            embeddings_client=Mock(),
+            langfuse_tracer=None,
+            graph_config=GraphConfig(top_k=3),
+        )
+
+    @staticmethod
+    def _stub_graph(service, captured):
+        from langchain_core.messages import AIMessage, HumanMessage
+
+        from src.services.agents.models import GuardrailScoring
+
+        async def fake_ainvoke(state_input, config=None, context=None):
+            captured["ctx"] = context
+            return {
+                "messages": [HumanMessage(content="q"), AIMessage(content="a")],
+                "retrieval_attempts": 1,
+                "guardrail_result": GuardrailScoring(score=90, reason="ok"),
+                "relevant_sources": [],
+                "grading_results": [],
+                "metadata": {"chunks_retrieved": 0},
+                "original_query": "q",
+                "rewritten_query": None,
+                "routing_decision": "generate_answer",
+                "relevant_tool_artefacts": None,
+            }
+
+        service.graph.ainvoke = fake_ainvoke
+
+    @pytest.mark.asyncio
+    async def test_dgx_request_puts_the_dgx_client_in_the_node_context(self):
+        from src.config import DGXSettings, Settings
+        from src.services.llm.backends import LLMBackend
+        from src.services.llm.dgx_client import DGXClient
+
+        settings = Settings(
+            dgx=DGXSettings(api_url="https://dgx.example.net/v1", model="Qwen/Qwen3-Coder-Next-FP8")
+        )
+        service = self._service(settings)
+        captured = {}
+        self._stub_graph(service, captured)
+
+        result = await service.ask(query="What is a transformer?", llm_backend="dgx")
+
+        ctx = captured["ctx"]
+        assert ctx.llm_backend is LLMBackend.DGX
+        assert isinstance(ctx.llm_client, DGXClient)
+        assert ctx.model_name == "Qwen/Qwen3-Coder-Next-FP8"
+        assert result["llm_backend"] == "dgx"
+        assert result["model"] == "Qwen/Qwen3-Coder-Next-FP8"
+
+    @pytest.mark.asyncio
+    async def test_ollama_stays_the_default_without_dgx_variables(self):
+        from src.config import DGXSettings, Settings
+        from src.services.llm.backends import LLMBackend
+
+        settings = Settings(ollama_model="llama3.2:1b", dgx=DGXSettings(api_url=""))
+        service = self._service(settings)
+        captured = {}
+        self._stub_graph(service, captured)
+
+        result = await service.ask(query="What is a transformer?")
+
+        ctx = captured["ctx"]
+        assert ctx.llm_backend is LLMBackend.OLLAMA
+        assert ctx.model_name == "llama3.2:1b"
+        assert result["llm_backend"] == "ollama"
+
+    @pytest.mark.asyncio
+    async def test_unconfigured_dgx_request_is_refused(self):
+        from src.config import DGXSettings, Settings
+        from src.exceptions import LLMBackendNotConfiguredError
+
+        service = self._service(Settings(dgx=DGXSettings(api_url="")))
+
+        with pytest.raises(LLMBackendNotConfiguredError, match="DGX__API_URL"):
+            await service.ask(query="What is a transformer?", llm_backend="dgx")

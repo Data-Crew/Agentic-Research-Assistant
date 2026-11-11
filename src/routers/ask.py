@@ -5,8 +5,10 @@ from typing import Dict, List
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
-from src.dependencies import CacheDep, EmbeddingsDep, LangfuseDep, OllamaDep, OpenSearchDep
+from src.dependencies import CacheDep, EmbeddingsDep, LangfuseDep, LLMRegistryDep, OpenSearchDep
+from src.exceptions import LLMBackendError, LLMException
 from src.schemas.api.ask import AskRequest, AskResponse
+from src.schemas.api.citation import citations_from_hits, read_section
 from src.services.langfuse.tracer import RAGTracer
 from src.services.source_resolver import resolve_pdf_source
 
@@ -15,6 +17,21 @@ logger = logging.getLogger(__name__)
 # Two separate routers - one for regular ask, one for streaming
 ask_router = APIRouter(tags=["ask"])
 stream_router = APIRouter(tags=["stream"])
+
+
+def _resolve_backend(llm_registry, request: AskRequest):
+    """Resolve the generation backend for a request, as a clear HTTP error.
+
+    :param llm_registry: Backend registry from app state
+    :param request: Incoming ask request
+    :returns: ResolvedLLM with the target and its client
+    :raises HTTPException: 422 if the backend choice is invalid or unconfigured
+    """
+    try:
+        return llm_registry.resolve(model=request.model, llm_backend=request.llm_backend)
+    except LLMBackendError as e:
+        logger.warning(f"Rejected LLM backend selection: {e}")
+        raise HTTPException(status_code=422, detail=str(e))
 
 
 async def _prepare_chunks_and_sources(
@@ -61,13 +78,18 @@ async def _prepare_chunks_and_sources(
             title = hit.get("title", "")
             pdf_url = hit.get("pdf_url", "")
 
-            # Minimal chunk data for LLM
+            # Chunk data for the LLM prompt and for per-chunk citations
             chunks.append(
                 {
                     "arxiv_id": arxiv_id,
                     "chunk_text": hit.get("chunk_text", hit.get("abstract", "")),
                     "title": title,
+                    "abstract": hit.get("abstract", ""),
                     "pdf_url": pdf_url,
+                    "section_title": read_section(hit),
+                    "page_start": hit.get("page_start"),
+                    "page_end": hit.get("page_end"),
+                    "score": hit.get("score", 0.0),
                 }
             )
 
@@ -86,11 +108,15 @@ async def ask_question(
     request: AskRequest,
     opensearch_client: OpenSearchDep,
     embeddings_service: EmbeddingsDep,
-    ollama_client: OllamaDep,
+    llm_registry: LLMRegistryDep,
     langfuse_tracer: LangfuseDep,
     cache_client: CacheDep,
 ) -> AskResponse:
     """Clean RAG endpoint with essential tracing and exact match caching."""
+
+    # Resolve the generation backend before any work: a bad backend should fail
+    # fast and say why, not after a search round-trip.
+    resolved = _resolve_backend(llm_registry, request)
 
     rag_tracer = RAGTracer(langfuse_tracer)
     start_time = time.time()
@@ -121,8 +147,11 @@ async def ask_question(
                     query=request.query,
                     answer="I couldn't find any relevant information in the papers to answer your question.",
                     sources=[],
+                    citations=[],
                     chunks_used=0,
                     search_mode="bm25" if not request.use_hybrid else "hybrid",
+                    llm_backend=resolved.backend.value,
+                    model=resolved.model,
                 )
                 rag_tracer.end_request(trace, response.answer, time.time() - start_time)
                 return response
@@ -141,19 +170,25 @@ async def ask_question(
 
                 rag_tracer.end_prompt(prompt_span, final_prompt)
 
-            # Generate answer
-            with rag_tracer.trace_generation(trace, request.model, final_prompt) as gen_span:
-                rag_response = await ollama_client.generate_rag_answer(query=request.query, chunks=chunks, model=request.model)
+            # Generate answer on the resolved backend
+            with rag_tracer.trace_generation(trace, resolved.target.label, final_prompt) as gen_span:
+                rag_response = await resolved.client.generate_rag_answer(
+                    query=request.query, chunks=chunks, model=resolved.model
+                )
                 answer = rag_response.get("answer", "Unable to generate answer")
-                rag_tracer.end_generation(gen_span, answer, request.model)
+                rag_tracer.end_generation(gen_span, answer, resolved.target.label)
 
             # Prepare response
             response = AskResponse(
                 query=request.query,
                 answer=answer,
                 sources=sources,
+                # One citation per chunk used, not one per document
+                citations=citations_from_hits(chunks),
                 chunks_used=len(chunks),
                 search_mode="bm25" if not request.use_hybrid else "hybrid",
+                llm_backend=resolved.backend.value,
+                model=resolved.model,
             )
 
             rag_tracer.end_request(trace, answer, time.time() - start_time)
@@ -167,6 +202,15 @@ async def ask_question(
 
             return response
 
+        except HTTPException:
+            raise
+        except LLMException as e:
+            # Backend unreachable / refused: say which backend and why.
+            logger.error(f"LLM backend error on {resolved.target.label}: {e}")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Generation failed on backend '{resolved.backend.value}' ({resolved.model}): {e}",
+            )
         except Exception as e:
             logger.error(f"Error processing request: {e}")
             raise HTTPException(status_code=500, detail=str(e))
@@ -177,11 +221,15 @@ async def ask_question_stream(
     request: AskRequest,
     opensearch_client: OpenSearchDep,
     embeddings_service: EmbeddingsDep,
-    ollama_client: OllamaDep,
+    llm_registry: LLMRegistryDep,
     langfuse_tracer: LangfuseDep,
     cache_client: CacheDep,
 ) -> StreamingResponse:
     """Clean streaming RAG endpoint."""
+
+    # Resolved outside the generator so a bad backend is a plain HTTP error
+    # instead of an error buried in the stream body.
+    resolved = _resolve_backend(llm_registry, request)
 
     async def generate_stream():
         rag_tracer = RAGTracer(langfuse_tracer)
@@ -199,8 +247,11 @@ async def ask_question_stream(
                             # Send metadata first (same format as non-cached)
                             metadata_response = {
                                 "sources": cached_response.sources,
+                                "citations": [c.model_dump() for c in cached_response.citations],
                                 "chunks_used": cached_response.chunks_used,
                                 "search_mode": cached_response.search_mode,
+                                "llm_backend": cached_response.llm_backend,
+                                "model": cached_response.model,
                             }
                             yield f"data: {json.dumps(metadata_response)}\n\n"
 
@@ -225,7 +276,14 @@ async def ask_question_stream(
 
                 # Send metadata first
                 search_mode = "bm25" if not request.use_hybrid else "hybrid"
-                metadata_response = {"sources": sources, "chunks_used": len(chunks), "search_mode": search_mode}
+                metadata_response = {
+                    "sources": sources,
+                    "citations": [c.model_dump() for c in citations_from_hits(chunks)],
+                    "chunks_used": len(chunks),
+                    "search_mode": search_mode,
+                    "llm_backend": resolved.backend.value,
+                    "model": resolved.model,
+                }
                 yield f"data: {json.dumps(metadata_response)}\n\n"
 
                 # Build prompt
@@ -236,11 +294,11 @@ async def ask_question_stream(
                     final_prompt = prompt_builder.create_rag_prompt(request.query, chunks)
                     rag_tracer.end_prompt(prompt_span, final_prompt)
 
-                # Stream generation
-                with rag_tracer.trace_generation(trace, request.model, final_prompt) as gen_span:
+                # Stream generation on the resolved backend
+                with rag_tracer.trace_generation(trace, resolved.target.label, final_prompt) as gen_span:
                     full_response = ""
-                    async for chunk in ollama_client.generate_rag_answer_stream(
-                        query=request.query, chunks=chunks, model=request.model
+                    async for chunk in resolved.client.generate_rag_answer_stream(
+                        query=request.query, chunks=chunks, model=resolved.model
                     ):
                         if chunk.get("response"):
                             text_chunk = chunk["response"]
@@ -248,7 +306,7 @@ async def ask_question_stream(
                             yield f"data: {json.dumps({'chunk': text_chunk})}\n\n"
 
                         if chunk.get("done", False):
-                            rag_tracer.end_generation(gen_span, full_response, request.model)
+                            rag_tracer.end_generation(gen_span, full_response, resolved.target.label)
                             yield f"data: {json.dumps({'answer': full_response, 'done': True})}\n\n"
                             break
 
@@ -262,13 +320,20 @@ async def ask_question_stream(
                             query=request.query,
                             answer=full_response,
                             sources=sources,
+                            citations=citations_from_hits(chunks),
                             chunks_used=len(chunks),
                             search_mode=search_mode,
+                            llm_backend=resolved.backend.value,
+                            model=resolved.model,
                         )
                         await cache_client.store_response(request, response_to_cache)
                     except Exception as e:
                         logger.warning(f"Failed to store streaming response in cache: {e}")
 
+            except LLMException as e:
+                logger.error(f"LLM backend error on {resolved.target.label}: {e}")
+                detail = f"Generation failed on backend '{resolved.backend.value}' ({resolved.model}): {e}"
+                yield f"data: {json.dumps({'error': detail})}\n\n"
             except Exception as e:
                 logger.error(f"Streaming error: {e}")
                 yield f"data: {json.dumps({'error': str(e)})}\n\n"

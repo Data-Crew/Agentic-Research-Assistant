@@ -27,6 +27,10 @@ class JinaEmbeddingsClient:
             "Content-Type": "application/json",
         }
         self.client = httpx.AsyncClient(timeout=30.0)
+        # Tokens billed by the most recent embed_passages/embed_query call:
+        # the sum of usage["total_tokens"] over the batches that answered 200.
+        # Batches that failed are not counted; the value survives a raise.
+        self.last_total_tokens = 0
         logger.info("Jina embeddings client initialized")
 
     async def embed_passages(self, texts: List[str], batch_size: int = 100) -> List[List[float]]:
@@ -37,6 +41,7 @@ class JinaEmbeddingsClient:
         :returns: List of embedding vectors
         """
         embeddings = []
+        self.last_total_tokens = 0
 
         for i in range(0, len(texts), batch_size):
             batch = texts[i : i + batch_size]
@@ -54,6 +59,7 @@ class JinaEmbeddingsClient:
                 result = JinaEmbeddingResponse(**response.json())
                 batch_embeddings = [item["embedding"] for item in result.data]
                 embeddings.extend(batch_embeddings)
+                self.last_total_tokens += int((result.usage or {}).get("total_tokens", 0))
 
                 logger.debug(f"Embedded batch of {len(batch)} passages")
 
@@ -80,6 +86,7 @@ class JinaEmbeddingsClient:
             response.raise_for_status()
 
             result = JinaEmbeddingResponse(**response.json())
+            self.last_total_tokens = int((result.usage or {}).get("total_tokens", 0))
             embedding = result.data[0]["embedding"]
 
             logger.debug(f"Embedded query: '{query[:50]}...'")

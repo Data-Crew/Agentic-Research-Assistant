@@ -92,7 +92,9 @@ async def test_retriever_tool_metadata_fields(mock_opensearch_client, mock_jina_
                 "title": "Test Paper",
                 "authors": "Author One, Author Two",
                 "score": 0.95,
-                "section_name": "Introduction",
+                "section_title": "Introduction",
+                "page_start": 3,
+                "page_end": 4,
             }
         ]
     })

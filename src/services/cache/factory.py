@@ -41,7 +41,7 @@ def make_cache_client(settings: Settings) -> CacheClient:
     """Create exact match cache client."""
     try:
         redis_client = make_redis_client(settings)
-        cache_client = CacheClient(redis_client, settings.redis)
+        cache_client = CacheClient(redis_client, settings.redis, app_settings=settings)
         logger.info("Exact match cache client created successfully")
         return cache_client
     except Exception as e:
