@@ -18,6 +18,8 @@ anything that calls Jina or writes to OpenSearch.
 
 _Last updated: 2026-11-11 by Claude. Previous updates are kept below._
 
+**Gradio demo (2026-11-11, Devin, `feat/gradio-agentic-demo`).** The demo calls `POST /ask-agentic` with `domains` and `llm_backend`; usage notes in `docs/gradio-demo.md`.
+
 **Where we are (2026-11-11).** `feat/dgx-connection` is merged into `main`
 (PR #3, merge commit `eb37303`): the indexer fix (D-003/D-006), the recovery
 of the 219 papers, the local re-ingests, the `source` fill, the `cs-ai` page

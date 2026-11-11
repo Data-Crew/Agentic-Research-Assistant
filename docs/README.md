@@ -44,6 +44,7 @@ docs/
 || Hybrid search | [`hybrid-search/concepts.md`](./hybrid-search/concepts.md) | [`example-queries.md`](./hybrid-search/example-queries.md), [`opensearch-queries.md`](./hybrid-search/opensearch-queries.md), [`backfill-pages.md`](./hybrid-search/backfill-pages.md) |
 || Linear RAG | [`linear-rag/concepts.md`](./linear-rag/concepts.md) | [`example-queries.md`](./linear-rag/example-queries.md) |
 || Agentic RAG | [`agentic-rag/concepts.md`](./agentic-rag/concepts.md) | [`example-queries.md`](./agentic-rag/example-queries.md), [`feedback-example-queries.md`](./agentic-rag/feedback-example-queries.md) |
+|| Gradio demo | — | [`gradio-demo.md`](./gradio-demo.md) |
 || Airflow DAG | [`airflow-dag/concepts.md`](./airflow-dag/concepts.md) (incl. niche on/off) | [`debugging.md`](./airflow-dag/debugging.md) |
 || Domain extension | — | [`domain-extension/guide.md`](./domain-extension/guide.md) |
 || Ingest profiles | [`ingestion/profiles.md`](./ingestion/profiles.md) | [`ingestion/local-source.md`](./ingestion/local-source.md), [`ingestion/example-queries.md`](./ingestion/example-queries.md) |
