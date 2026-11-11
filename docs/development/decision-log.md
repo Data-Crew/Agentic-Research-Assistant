@@ -103,6 +103,16 @@ Markdown: they have no pages, so re-ingesting them adds nothing; their
 without pages plus papers without text whose original parse failed
 (`pdf_processed=false`, "PDF processing not available or failed").
 
+**Page backfill test (Claude, 2026-11-11, approved by owner).**
+`backfill_pages.py --domains cs-ai --limit 5 --no-dry-run`: 1 indexed, 4
+skipped. `2606.06492v1` went from 0 to 55/55 chunks with `page_start` (pages
+1–26, 53,648 tokens, 975/chunk); its stable ids matched the recovery's, so the
+post-bulk delete removed 0 chunks. The 4 skipped are papers without text whose
+PDF exceeds `PDF_PARSER__MAX_FILE_SIZE_MB=20` (21.7–47.1 MB): this is why they
+never had text. The size check runs before embedding, so they cost no tokens
+and stayed as they were. The rest of `cs-ai` was then started without
+`--limit` (large PDFs skip the same way).
+
 **To look at later.** 8 papers stored by a DAG run on 2026-11-09 ~15:04 UTC
 ended with zero chunks (5 of them were the paid test). Check that run's
 Airflow log; the recovery script covers the remaining ones either way.
@@ -199,7 +209,28 @@ into `feat/dgx-connection` (PR #1, 2026-11-10) but **not into `main` yet**. From
   2026-11-09 plus 24 recovered on 2026-11-10 from sections without pages.
   They need a PDF re-parse to gain citations; with D-003 merged, a re-parse
   no longer risks leaving them at zero chunks.
-- 21 papers with no text in Postgres (need PDF download + parse).
+- 22 papers with no text in Postgres. Cause found 2026-11-11: their PDFs
+  exceed the 20 MB parser limit. Option: one backfill run with
+  `PDF_PARSER__MAX_FILE_SIZE_MB=60` set only for that run (no code or `.env`
+  change), first on 2 papers; Docling on CPU may be slow or still fail, and a
+  failure leaves the paper as it is.
+- **Visibility of skipped PDFs (proposed 2026-11-11, not started).** Today a
+  PDF the parser skips leaves only a generic note in Postgres
+  (`parser_metadata = {"note": "PDF processing not available or failed"}`,
+  `src/services/metadata_fetcher.py`); the real reason ("too large", "too many
+  pages", parse error) lives only in logs. The PDF is downloaded before its
+  size is checked (inside `src/services/pdf_parser/docling.py`).
+  `PaperRepository.get_unprocessed_papers` exists but nothing calls it, so
+  failed papers are never retried or reported. Papers without text are not
+  searchable at all, not even by title or abstract. Improvements, in order of
+  value:
+  1. Store the real skip reason in `parser_metadata` (e.g.
+     `{"skip_reason": "too_large", "size_mb": 35.4, "limit_mb": 20}`).
+  2. Report unprocessed papers (`pdf_processed=false`), e.g. a count in the
+     DAG's index verification task.
+  3. Check the size before downloading (HTTP `HEAD`, `Content-Length`).
+  4. Index title + abstract for papers without text so they are findable
+     (those chunks would have no page).
 - ~~Re-ingest `ye-2009-ipu`, IRS and FAA documents one at a time with
   `ingest_local.py`, re-parsing the PDF~~ — done 2026-11-10, see "Local
   documents re-ingested" above.
