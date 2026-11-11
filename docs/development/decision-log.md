@@ -16,7 +16,37 @@ anything that calls Jina or writes to OpenSearch.
 
 ## Current state
 
-_Last updated: 2026-11-11 by Claude. Previous updates are kept below._
+_Last updated: 2026-11-11 by Devin. Previous updates are kept below._
+
+**Family directory DAG implemented (Devin, 2026-11-11, branch
+`feat/family-ingestion-dag`, not pushed).** Second ingestion DAG
+`family_directory_ingestion` (`0 7 * * 1,4`, `catchup=False`,
+`max_active_runs=1`) walks `data/ingest_pdfs/<profile>/<domain>/<file>` —
+`profile` is the family (`scientific`, `operational`), the immediate
+subdirectory is the domain tag. Change detection is the sha256 of the content
+plus the path relative to the ingest root, stored on the `papers` row in two
+new additive columns (`content_hash`, `source_path`; `_ensure_papers_file_state_columns`
+in `PostgreSQLDatabase.startup`, same pattern as `domains`/`source`). Unchanged
+runs parse nothing, call no Jina and write nothing to OpenSearch. New and
+revised files go through `src/services/ingestion/local.py` — the same module
+`tools/ingest_local.py` now delegates to — so both paths share parsing,
+paper building, upsert and indexing (`setup_indices(force=False)`).
+`config/ingest_ids.yaml` maps `<profile>/<domain>/<file>` to a doc id and wins
+over `derive_doc_id` (seeded with `ye-2009-ipu`, `irs:p596-2025`,
+`irs:i1040sf-2025` so the DAG adopts the hand-ingested rows instead of
+duplicating them). A stored `file://` pdf_url containing `data/ingest_pdfs/`
+is resolved under the mounted root for the seed step; other `file://` URLs are
+ignored. Seed/adoption/path-only moves never call Jina or reindex; hash and
+path are stored only after the indexer's read-back says `success`, so failed
+files are retried next run and never block siblings. PDFs over
+`pdf_parser.max_file_size_mb` are skipped before the parser
+("salteado por tamaño"). `compose.yml` gained read-only mounts
+`./data/ingest_pdfs:/opt/airflow/data/ingest_pdfs:ro` and
+`./config:/opt/airflow/config:ro`; the container must be recreated by the
+owner (`docker compose up -d airflow`) before the DAG sees the files. 441 unit
+tests pass. **Not done / pending owner:** the additive columns are applied by
+`startup()` on next Airflow/API boot — no manual migration was run; the DAG
+has not been triggered.
 
 **Where we are (2026-11-11).** `feat/dgx-connection` is merged into `main`
 (PR #3, merge commit `eb37303`): the indexer fix (D-003/D-006), the recovery
@@ -24,9 +54,10 @@ of the 219 papers, the local re-ingests, the `source` fill, the `cs-ai` page
 backfill and the Devin Review fixes are all on `main`. Airflow and the API run
 `main`. Next: three implementation tasks drafted by Grok and reviewed by
 Claude, run by Devin in separate git worktrees from `main` —
-`feat/family-ingestion-dag` (second DAG, per-family directories) and
-`feat/gradio-agentic-demo` in parallel, then `docs/operator-readme` last so it
-describes the merged tree. Audit: Grok against each prompt, then Claude.
+`feat/family-ingestion-dag` (second DAG, per-family directories; implemented,
+see above) and `feat/gradio-agentic-demo` in parallel, then
+`docs/operator-readme` last so it describes the merged tree. Audit: Grok
+against each prompt, then Claude.
 
 **Review (Claude, 2026-11-09).** The branch matches D-003/D-004/D-006 and the
 dry-run matches the measured state. One fix was applied on the same branch:

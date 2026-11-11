@@ -1,21 +1,115 @@
-# Local source: `tools/ingest_local.py`
+# Local source: family directories + `tools/ingest_local.py`
 
-How to put local PDFs **into a profile family**.
+How local documents get **into a profile family**.
 
 Local files are a source, not the feature itself. The feature is **profile
 families** — `scientific` and `operational`. Pick a family before picking files.
 
+## Two ways in
+
+| Path | When | What runs |
+|---|---|---|
+| **Family directory** (`family_directory_ingestion` DAG) | Bulk / scheduled | Walks `data/ingest_pdfs/<profile>/<domain>/`, detects changes by sha256, parses + indexes only new/revised files. Mon & Thu 07:00 UTC. |
+| **CLI** (`tools/ingest_local.py`) | One-off file anywhere on disk | Same parse/upsert/index code (`src/services/ingestion/local.py`), manual `--profile`/`--domains`/`--doc-id`. |
+
+The DAG is the path for the family directories; the CLI stays usable by hand.
+Both share one OpenSearch index and the `papers` table.
+
+## Family directory layout
+
+```text
+data/ingest_pdfs/<profile>/<domain>/<file>
+```
+
+- `<profile>` = family: `scientific`, `operational`
+- `<domain>` = the niche tag — **the directory name is the domain**
+  (`synthetic-population`, `irs-2025`, `faa-…`)
+- extensions: `.pdf`, `.md`, `.yaml`, `.yml`
+
+To add a document: create the domain subdirectory if needed and drop the file
+in. The next DAG run (Mon/Thu) picks it up. Files sitting directly under
+`data/ingest_pdfs/<profile>/` are **not** read — the DAG only reads the
+two-level layout.
+
+Example:
+
+```text
+data/ingest_pdfs/
+├── scientific/
+│   └── synthetic-population/
+│       └── Methodology_to_match_distributions_of_both_househo.pdf
+└── operational/
+    └── irs-2025/
+        ├── p596.pdf
+        └── i1040sf.pdf
+```
+
+## Doc ids: `config/ingest_ids.yaml`
+
+Each file maps to a `papers.arxiv_id`. Resolution order:
+
+1. **`config/ingest_ids.yaml`** — key `<profile>/<domain>/<file>`, value the
+   doc id. If an entry exists it wins over the derived id.
+2. Otherwise `derive_doc_id` (profile + domain + filename) — stable, so the
+   same file always maps to the same id.
+
+The file is versioned with the repo and mounted read-only into the Airflow
+container (`/opt/airflow/config`). Current entries keep the curated ids of the
+hand-ingested documents so the DAG **adopts** them instead of duplicating:
+
+```yaml
+'scientific/synthetic-population/Methodology_to_match_distributions_of_both_househo.pdf': ye-2009-ipu
+'operational/irs-2025/p596.pdf': irs:p596-2025
+'operational/irs-2025/i1040sf.pdf': irs:i1040sf-2025
+```
+
+Add an entry whenever a file's derived id would not match the id you want
+(e.g. preserving a curated `irs:…` id).
+
+## Hash, path and states (what the DAG stores)
+
+Per `papers` row, two columns track the local file:
+
+- `content_hash` — sha256 of the file content (the change signal, not mtime)
+- `source_path` — path relative to `data/ingest_pdfs/`
+  (`<profile>/<domain>/<file>`)
+
+Per run, per file:
+
+| Situation | Result |
+|---|---|
+| sha256 already stored under **another** id | Skip — "duplicado de X", no new row |
+| Same id + same hash + same path | Skip — nothing to do |
+| Same id + same hash + different path | Update `source_path` only (a move; no reindex) |
+| Same id + `source=local` + **empty hash** | **Adopt**: store hash + path, no Jina, no reindex |
+| No row for the id | New → parse, upsert, index |
+| Same id + different hash | Revision → re-ingest, update hash + path |
+
+Hash and path are written **only after the indexer's read-back says
+`success`**. `mixed_chunks`, `failed`, `failed_no_write` or a parse error leave
+the file unmarked so the next run retries it; a failed file never blocks its
+siblings, but makes the task fail at the end. PDFs over
+`pdf_parser.max_file_size_mb` (20 MB default) are skipped before parsing —
+"salteado por tamaño", no hash, task does not fail.
+
+**Seed step** (first thing each run, no Jina, no reindex): local rows with an
+empty hash get theirs computed from their stored `file://` pdf_url — but only
+when the URL contains `data/ingest_pdfs/` (resolved under the container mount)
+and the file exists there. Missing file → "sin archivo", hash stays empty. A
+`file://` without that tramo is ignored. A stored hash is **never**
+overwritten or emptied.
+
 ## Canonical demo files
 
-Store source PDFs under `data/ingest_pdfs/<family>/`. Reference curator
+Source PDFs live under `data/ingest_pdfs/<family>/<domain>/`. Reference curator
 protocols (human-in-the-loop examples) live in `data/curator-protocols/`.
 
 | Family | Domain | Path | Curator reference |
 |---|---|---|---|
-| `scientific` | `synthetic-population` | `data/ingest_pdfs/scientific/Methodology_to_match_distributions_of_both_househo.pdf` | — |
-| `operational` | `irs-2025` | `data/ingest_pdfs/operational/p596.pdf` | `data/curator-protocols/irs/` |
-| `operational` | `irs-2025` | `data/ingest_pdfs/operational/i1040sf.pdf` | `data/curator-protocols/irs/` |
-| `operational` | `faa-…` (future) | `data/ingest_pdfs/operational/` | `data/curator-protocols/faa/` |
+| `scientific` | `synthetic-population` | `data/ingest_pdfs/scientific/synthetic-population/Methodology_to_match_distributions_of_both_househo.pdf` | — |
+| `operational` | `irs-2025` | `data/ingest_pdfs/operational/irs-2025/p596.pdf` | `data/curator-protocols/irs/` |
+| `operational` | `irs-2025` | `data/ingest_pdfs/operational/irs-2025/i1040sf.pdf` | `data/curator-protocols/irs/` |
+| `operational` | `faa-…` (future) | `data/ingest_pdfs/operational/faa-…/` | `data/curator-protocols/faa/` |
 
 ## Option 1: `uv` on the host (recommended for one-offs)
 
@@ -24,7 +118,7 @@ protocols (human-in-the-loop examples) live in `data/curator-protocols/`.
 ```bash
 uv run python tools/ingest_local.py \
   --profile scientific \
-  --pdf data/ingest_pdfs/scientific/Methodology_to_match_distributions_of_both_househo.pdf \
+  --pdf data/ingest_pdfs/scientific/synthetic-population/Methodology_to_match_distributions_of_both_househo.pdf \
   --domains synthetic-population \
   --doc-id ye-2009-ipu \
   --dry-run
@@ -37,7 +131,7 @@ POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432
 OPENSEARCH__HOST=http://localhost:9200 \
 uv run python tools/ingest_local.py \
   --profile scientific \
-  --pdf data/ingest_pdfs/scientific/Methodology_to_match_distributions_of_both_househo.pdf \
+  --pdf data/ingest_pdfs/scientific/synthetic-population/Methodology_to_match_distributions_of_both_househo.pdf \
   --domains synthetic-population \
   --doc-id ye-2009-ipu
 ```
@@ -49,7 +143,7 @@ Expected tags: `synthetic-population` and `ye-2009-ipu`.
 ```bash
 uv run python tools/ingest_local.py \
   --profile operational \
-  --pdf data/ingest_pdfs/operational/p596.pdf \
+  --pdf data/ingest_pdfs/operational/irs-2025/p596.pdf \
   --domains irs-2025 \
   --doc-id irs:p596-2025 \
   --title "Publication 596 (2025), Earned Income Credit" \
@@ -63,7 +157,7 @@ POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432
 OPENSEARCH__HOST=http://localhost:9200 \
 uv run python tools/ingest_local.py \
   --profile operational \
-  --pdf data/ingest_pdfs/operational/p596.pdf \
+  --pdf data/ingest_pdfs/operational/irs-2025/p596.pdf \
   --domains irs-2025 \
   --doc-id irs:p596-2025 \
   --title "Publication 596 (2025), Earned Income Credit"
@@ -76,7 +170,7 @@ Expected tags: `irs-2025` and `irs:p596-2025`.
 ```bash
 uv run python tools/ingest_local.py \
   --profile operational \
-  --pdf data/ingest_pdfs/operational/i1040sf.pdf \
+  --pdf data/ingest_pdfs/operational/irs-2025/i1040sf.pdf \
   --domains irs-2025 \
   --doc-id irs:i1040sf-2025 \
   --title "Schedule F (Form 1040), Profit or Loss From Farming" \
@@ -90,7 +184,7 @@ POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432
 OPENSEARCH__HOST=http://localhost:9200 \
 uv run python tools/ingest_local.py \
   --profile operational \
-  --pdf data/ingest_pdfs/operational/i1040sf.pdf \
+  --pdf data/ingest_pdfs/operational/irs-2025/i1040sf.pdf \
   --domains irs-2025 \
   --doc-id irs:i1040sf-2025 \
   --title "Schedule F (Form 1040), Profit or Loss From Farming"
@@ -138,7 +232,7 @@ at runtime.
 docker compose --profile ingest up -d
 
 docker compose run --rm \
-  -v $(pwd)/data/ingest_pdfs/scientific:/pdfs:ro \
+  -v $(pwd)/data/ingest_pdfs/scientific/synthetic-population:/pdfs:ro \
   ingest \
   tools/ingest_local.py \
   --profile scientific \
@@ -152,7 +246,7 @@ Remove `--dry-run` to write:
 
 ```bash
 docker compose run --rm \
-  -v $(pwd)/data/ingest_pdfs/scientific:/pdfs:ro \
+  -v $(pwd)/data/ingest_pdfs/scientific/synthetic-population:/pdfs:ro \
   ingest \
   tools/ingest_local.py \
   --profile scientific \
@@ -165,7 +259,7 @@ For operational:
 
 ```bash
 docker compose run --rm \
-  -v $(pwd)/data/ingest_pdfs/operational:/pdfs:ro \
+  -v $(pwd)/data/ingest_pdfs/operational/irs-2025:/pdfs:ro \
   ingest \
   tools/ingest_local.py \
   --profile operational \
@@ -179,7 +273,7 @@ For Schedule F:
 
 ```bash
 docker compose run --rm \
-  -v $(pwd)/data/ingest_pdfs/operational:/pdfs:ro \
+  -v $(pwd)/data/ingest_pdfs/operational/irs-2025:/pdfs:ro \
   ingest \
   tools/ingest_local.py \
   --profile operational \
@@ -191,10 +285,14 @@ docker compose run --rm \
 
 ## Directory ingest
 
+For the family layout (`data/ingest_pdfs/<profile>/<domain>/`) the
+`family_directory_ingestion` DAG is the path — drop files in and wait for the
+Mon/Thu run. `--dir` remains for arbitrary directories outside that layout:
+
 ```bash
 uv run python tools/ingest_local.py \
   --profile operational \
-  --dir data/ingest_pdfs/operational/irs-pubs \
+  --dir /tmp/irs-pubs \
   --include "p596.pdf" \
   --exclude "*draft*" \
   --domains irs-2025 \
