@@ -84,6 +84,20 @@ query with a chunk's own vector returns that chunk first. Pilot on
 `ye-2009-ipu`, then the other 44: 45/45 OK. Index now: 13,235 chunks,
 `arxiv` 13,115, `local` 120, none without `source` or `embedding`.
 
+**Local documents re-ingested (Claude, 2026-11-10, approved by owner).** With
+`tools/ingest_local.py` and the fixed indexer, one at a time, passing
+`--title` so the stored title is not replaced by the file name:
+
+| Doc | Chunks | With page | Pages | Tokens |
+|---|---|---|---|---|
+| `ye-2009-ipu` | 25 | 25 | 2–20 | 25,250 |
+| `irs:p596-2025` | 54 | 54 | 2–37 | 40,327 |
+
+Both `success`, stable ids, `source=local`, titles and domains kept.
+`irs:i1040sf-2025` already had pages (33/33). The two FAA docs are YAML and
+Markdown: they have no pages, so re-ingesting them adds nothing; their
+`source` was fixed by the update above.
+
 **Page backfill dry-run (2026-11-10, read-only).** `tools/backfill_pages.py
 --domains cs-ai` plans `reparse=48 skip_has_pages=16`: the `2606.*` papers
 without pages plus papers without text whose original parse failed
@@ -186,8 +200,9 @@ into `feat/dgx-connection` (PR #1, 2026-11-10) but **not into `main` yet**. From
   They need a PDF re-parse to gain citations; with D-003 merged, a re-parse
   no longer risks leaving them at zero chunks.
 - 21 papers with no text in Postgres (need PDF download + parse).
-- Re-ingest `ye-2009-ipu`, IRS and FAA documents one at a time with
-  `ingest_local.py`, re-parsing the PDF, after D-003 is merged.
+- ~~Re-ingest `ye-2009-ipu`, IRS and FAA documents one at a time with
+  `ingest_local.py`, re-parsing the PDF~~ — done 2026-11-10, see "Local
+  documents re-ingested" above.
 
 ---
 
