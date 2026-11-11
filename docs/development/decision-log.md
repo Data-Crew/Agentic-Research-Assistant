@@ -113,6 +113,18 @@ never had text. The size check runs before embedding, so they cost no tokens
 and stayed as they were. The rest of `cs-ai` was then started without
 `--limit` (large PDFs skip the same way).
 
+**Page backfill, rest of `cs-ai` (Claude, 2026-11-11).** 42 indexed, 5 skipped
+(PDF > 20 MB), 0 failed, 0 mixed chunks, exit 0. All 42 papers now have
+`page_start` on every chunk: 1,457 chunks, 1,334,476 tokens (915/chunk).
+Some of them were papers without text whose earlier parse had failed for a
+reason other than size; they are now searchable. After the run (read-only
+checks): OpenSearch 13,914 chunks from 428 papers, none without `embedding`
+or `source`; chunks without `page_start` dropped from 1,129 to **8**, all in
+the two FAA YAML/Markdown docs (no pages by nature). Postgres holds 442
+papers (the DAG keeps adding), 14 without text. Recovery dry-run:
+`to_index=0 skip_no_text=14 error=0`. Jina spend since the top-up, all runs
+in this log: ~8.6M tokens (expected balance ~991.2M).
+
 **To look at later.** 8 papers stored by a DAG run on 2026-11-09 ~15:04 UTC
 ended with zero chunks (5 of them were the paid test). Check that run's
 Airflow log; the recovery script covers the remaining ones either way.
@@ -205,11 +217,11 @@ into `feat/dgx-connection` (PR #1, 2026-11-10) but **not into `main` yet**. From
 
 - ~~Fill `source` for the 45 papers via `update_by_query`~~ — done
   2026-11-10, see "Source filled" above.
-- 34 arXiv `2606.*` papers whose chunks lack `page_start`: the 10 found on
+- ~~34 arXiv `2606.*` papers whose chunks lack `page_start`~~ — done 2026-11-11 by the `cs-ai` page backfill. Found: the 10 found on
   2026-11-09 plus 24 recovered on 2026-11-10 from sections without pages.
   They need a PDF re-parse to gain citations; with D-003 merged, a re-parse
   no longer risks leaving them at zero chunks.
-- 22 papers with no text in Postgres. Cause found 2026-11-11: their PDFs
+- Papers with no text in Postgres (14 on 2026-11-11, down from 22). Cause for the 5 in `cs-ai`: their PDFs
   exceed the 20 MB parser limit. Option: one backfill run with
   `PDF_PARSER__MAX_FILE_SIZE_MB=60` set only for that run (no code or `.env`
   change), first on 2 papers; Docling on CPU may be slow or still fail, and a
