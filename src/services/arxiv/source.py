@@ -57,8 +57,18 @@ def plan_backfill(
     domains: Optional[list],
     sections: Any,
     requested_domains: list[str],
+    chunks_have_page: Optional[bool] = None,
 ) -> str:
     """Decide what a page backfill should do with one paper.
+
+    Pages in Postgres are not enough to skip: the backfill writes the parsed
+    sections to Postgres before indexing, so a failed index leaves Postgres
+    with pages and OpenSearch without them. ``chunks_have_page`` is what the
+    index shows: True when at least one chunk has ``page_start``, False when
+    none has, None when it was not (or could not be) read. Only False turns a
+    paged paper back into ``reparse``; "at least one" keeps a paper whose
+    parser found pages for only some sections from being re-embedded on
+    every run without gaining a page.
 
     :returns: ``reparse``, ``skip_local``, ``skip_has_pages``, or ``skip_domain``
     """
@@ -68,6 +78,6 @@ def plan_backfill(
     origin = resolved_source(source, pdf_url)
     if origin != SOURCE_ARXIV:
         return "skip_local"
-    if sections_have_page(sections):
+    if sections_have_page(sections) and chunks_have_page is not False:
         return "skip_has_pages"
     return "reparse"

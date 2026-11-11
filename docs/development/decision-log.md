@@ -125,6 +125,34 @@ papers (the DAG keeps adding), 14 without text. Recovery dry-run:
 `to_index=0 skip_no_text=14 error=0`. Jina spend since the top-up, all runs
 in this log: ~8.6M tokens (expected balance ~991.2M).
 
+**Devin Review fixes before merging to `main` (Claude, 2026-11-11).** Three
+flags on the `feat/dgx-connection` → `main` PR:
+
+1. *Fixed.* `tools/backfill_pages.py` ignored the indexer's returned state
+   (it reports failures in stats since D-003/D-006, it does not raise) and
+   counted a failed paper as indexed. It also upserts the parsed sections
+   (with pages) before indexing, so a failed index left pages in Postgres
+   only, and `skip_has_pages` (Postgres-only) skipped that paper forever. Now
+   the backfill reads the index state (anything but `success` is listed as
+   `index_failed`, exit 1), and a paper with paged sections is skipped only if
+   OpenSearch holds at least one chunk with `page_start`; zero → `reparse`.
+   If that read fails the paper stays skipped, is reported as
+   `page_check_failed`, and the run exits 1.
+2. *Fixed.* The exact-match cache keyed on the raw `llm_backend`/`model`
+   fields, so after changing `LLM_BACKEND` a request without them could get an
+   answer cached under the previous backend. The key now uses the resolved
+   `backend/model` label (`resolve_llm_target`); existing cache entries miss
+   once.
+3. *Not changed, by design.* `sections_have_page` skips a paper when any
+   section has a page, so sections the parser could not place keep no page.
+   Re-parsing the same PDF yields the same partial result, so reprocessing
+   would re-embed every run without gaining a page. The OpenSearch check in
+   (1) uses "at least one paged chunk" for the same reason.
+
+17 tests added (362 unit tests pass). Read-only dry-runs after the fix found
+no healthy paper sent back to `reparse`: the only `reparse` rows are the 14
+papers without text (`cs-ai` 5, `knowledge-graphs` 7, `graph-traversal` 2).
+
 **To look at later.** 8 papers stored by a DAG run on 2026-11-09 ~15:04 UTC
 ended with zero chunks (5 of them were the paid test). Check that run's
 Airflow log; the recovery script covers the remaining ones either way.

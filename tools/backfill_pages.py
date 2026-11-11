@@ -36,6 +36,7 @@ import logging
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Optional
 
 # Allow `python tools/backfill_pages.py` from the repo root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -97,17 +98,62 @@ def _snapshot(paper) -> dict:
     }
 
 
-def select_papers(papers: list, requested_domains: list[str]) -> list[dict]:
-    """Plan every stored paper. Domain misses are omitted from the plan."""
+def count_chunks_with_page(opensearch_client, arxiv_id: str) -> Optional[int]:
+    """How many of a paper's chunks carry ``page_start``; None if the read fails."""
+    try:
+        response = opensearch_client.client.count(
+            index=opensearch_client.index_name,
+            body={
+                "query": {
+                    "bool": {
+                        "filter": [
+                            {"term": {"arxiv_id": arxiv_id}},
+                            {"exists": {"field": "page_start"}},
+                        ]
+                    }
+                }
+            },
+        )
+        return int(response["count"])
+    except Exception as exc:
+        logger.warning("Could not read chunk pages for %s: %s", arxiv_id, exc)
+        return None
+
+
+def select_papers(papers: list, requested_domains: list[str], page_counter=None) -> list[dict]:
+    """Plan every stored paper. Domain misses are omitted from the plan.
+
+    :param page_counter: ``arxiv_id -> Optional[int]``, chunks with a page in
+        OpenSearch. Called only for papers whose Postgres sections have pages,
+        to catch a paper whose index failed after its sections were stored.
+        When the read fails the paper keeps ``skip_has_pages`` and is marked
+        ``page_check_failed`` so the run can report it.
+    """
     planned = []
     for paper in papers:
         row = _snapshot(paper)
+        chunks_have_page = None
+        row["page_check_failed"] = False
+        first = plan_backfill(
+            source=row["source"],
+            pdf_url=row["pdf_url"],
+            domains=row["domains"],
+            sections=row["sections"],
+            requested_domains=requested_domains,
+        )
+        if first == "skip_has_pages" and page_counter is not None:
+            count = page_counter(row["arxiv_id"])
+            if count is None:
+                row["page_check_failed"] = True
+            else:
+                chunks_have_page = count > 0
         action = plan_backfill(
             source=row["source"],
             pdf_url=row["pdf_url"],
             domains=row["domains"],
             sections=row["sections"],
             requested_domains=requested_domains,
+            chunks_have_page=chunks_have_page,
         )
         if action == "skip_domain":
             continue
@@ -178,11 +224,17 @@ async def reparse_one(row: dict, parser, arxiv_client) -> dict | None:
 async def run(args: argparse.Namespace) -> int:
     from src.db.factory import make_database
     from src.services.arxiv.factory import make_arxiv_client
+    from src.services.opensearch.factory import make_opensearch_client_fresh
 
+    opensearch_client = make_opensearch_client_fresh()
     database = make_database()
     with database.get_session() as session:
         papers = PaperRepository(session).get_all(limit=100_000, offset=0)
-        plan = select_papers(papers, args.domains)
+        plan = select_papers(
+            papers,
+            args.domains,
+            page_counter=lambda arxiv_id: count_chunks_with_page(opensearch_client, arxiv_id),
+        )
 
     local = [item for item in plan if item["action"] == "skip_local"]
     ready = [item for item in plan if item["action"] == "skip_has_pages"]
@@ -195,14 +247,25 @@ async def run(args: argparse.Namespace) -> int:
             continue
         print(format_plan_line(item))
 
+    unchecked = [item["arxiv_id"] for item in plan if item.get("page_check_failed")]
+
     print(f"\nreparse={len(todo)} skip_local={len(local)} skip_has_pages={len(ready)} dry_run={args.dry_run}")
     if local:
         print("Local documents to upload again with ingest_local.py:")
         for item in local:
             print(f"  {item['arxiv_id']}")
 
+    def report_unchecked() -> None:
+        if unchecked:
+            print(
+                f"page_check_failed: {len(unchecked)} paper(s) kept as skip_has_pages because OpenSearch "
+                f"could not be read ({', '.join(unchecked[:10])}{', ...' if len(unchecked) > 10 else ''}); "
+                "re-run to check them. Exiting 1."
+            )
+
     if args.dry_run or not todo:
-        return 0
+        report_unchecked()
+        return 1 if unchecked else 0
 
     from src.config import get_settings
     from src.services.pdf_parser.parser import PDFParserService
@@ -219,6 +282,7 @@ async def run(args: argparse.Namespace) -> int:
     indexing.opensearch_client.setup_indices(force=False)
 
     parsed_ok = 0
+    failed: list[str] = []
     skipped = 0
     for index, item in enumerate(todo):
         try:
@@ -258,18 +322,30 @@ async def run(args: argparse.Namespace) -> int:
                 "raw_text": stored.raw_text,
                 "sections": stored.sections,
             }
+        # The indexer reports failures in its stats instead of raising
+        # (D-003/D-006). Read the state: anything but success is a failure,
+        # even though Postgres already holds the parsed sections with pages.
+        # The next run's page check in OpenSearch picks the paper up again.
         try:
-            await indexing.index_papers_batch(papers=[payload], replace_existing=True)
+            stats = await indexing.index_papers_batch(papers=[payload], replace_existing=True)
+            statuses = stats.get("statuses") or ["failed"]
+            status = statuses[0]
         except Exception as exc:
-            logger.warning("Skipping index for %s: %s", item["arxiv_id"], exc)
-            skipped += 1
+            logger.warning("Index raised for %s: %s", item["arxiv_id"], exc)
+            status = "failed"
+        if status != "success":
+            logger.warning("Index for %s ended %s; it will be retried on the next run", item["arxiv_id"], status)
+            failed.append(f"{item['arxiv_id']} ({status})")
             parsed_ok -= 1
             continue
         if args.index_delay > 0 and index < len(todo) - 1:
             await asyncio.sleep(args.index_delay)
 
-    print(f"indexed={parsed_ok} skipped={skipped}")
-    return 0
+    print(f"indexed={parsed_ok} skipped={skipped} failed={len(failed)}")
+    if failed:
+        print(f"index_failed: {', '.join(failed)}")
+    report_unchecked()
+    return 1 if failed or unchecked else 0
 
 
 def main() -> None:
