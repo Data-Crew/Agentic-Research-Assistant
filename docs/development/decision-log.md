@@ -19,7 +19,7 @@ anything that calls Jina or writes to OpenSearch.
 _Last updated: 2026-11-12 by Devin. Previous updates are kept below._
 
 **Operator README + concept notebooks (2026-11-12, Devin,
-`docs/operator-readme`, local commits only — not pushed).** Root `README.md`
+`docs/operator-readme`, pushed to origin for audit — no PR).** Root `README.md`
 was rewritten as a one-screen operator quickstart: prerequisites, `make
 start`/`health`, the Compose service table (Langfuse web on host port **3001**),
 DGX described as a remote backend (not a container), the `ingest` profile, the
@@ -39,9 +39,19 @@ material was folded into existing docs: chunking parameters →
 shapes → `hybrid-search/opensearch-queries.md`, DAG table +
 `hello_world_week1` → `airflow-dag/concepts.md`, state/context/conditional
 edges + Telegram pointer → `agentic-rag/concepts.md`, dashboard reading →
-`agentic-rag/langfuse-setup.md`. No code, Compose, DAG, index, or embedding
-changes; no notebook was executed; no index run, Jina call, or OpenSearch
-write happened in this task.
+`agentic-rag/langfuse-setup.md`. Audit pass (Grok + Claude) on the same
+branch: notebooks gained a repo-root bootstrap cell (`compose.yml`
+walk-up, `os.chdir`, `sys.path`) and localhost host overrides before the
+first `src` import; `linear_vs_agentic` defaults `USE_JINA=False`
+(BM25-only, no Jina) and documents its LLM/OpenSearch/Redis/Langfuse side
+effects; `chunking_and_embeddings` states the Postgres `startup()`
+`papers.source` backfill and reads overlap from chunk metadata;
+`docling_toy` defaults to `data/ingest_pdfs/operational/irs-2025/p596.pdf`;
+README gained the Ollama model pull, Langfuse worker port 3030, and the
+Python 3.12 pin; Makefile `health` probes `/api/v1/health`; concepts docs
+corrected (`AgentState` fields, literal section thresholds). No code,
+Compose, DAG, index, or embedding changes; no notebook was executed; no
+index run, Jina call, or OpenSearch write happened in this task.
 
 **Gradio demo merged (2026-11-12).** PR #7 (`43f4cf0`): "ARA — Semantic
 Evidence Desk", `uv run python gradio_launcher.py` → `127.0.0.1:7861`, calls
@@ -57,7 +67,7 @@ dropped and every ask goes to Ollama. Fix: `docker compose up -d --build api`
 (no Jina, no OpenSearch writes), then check that `/api/v1/health` lists
 `dgx`. After code changes that the API serves, rebuild it.
 
-**Next:** prompt 1 (operator README and notebooks) on a new worktree.
+**Next:** audit fixes on `docs/operator-readme` → PR → merge.
 
 **Gradio demo (2026-11-11, Devin, `feat/gradio-agentic-demo`).** The demo calls `POST /ask-agentic` with `domains` and `llm_backend`; usage notes in `docs/gradio-demo.md`.
 

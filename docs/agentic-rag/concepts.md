@@ -186,11 +186,16 @@ pipeline. They map directly onto `src/services/agents/agentic_rag.py`
 [`state.py`](../../src/services/agents/state.py) carries `messages` with the
 `add_messages` reducer (each node appends; nothing overwrites the history),
 `original_query`, `rewritten_query`, `retrieval_attempts`,
-`guardrail_result`, `routing_decision`, `relevant_sources`, `chunks_retrieved`,
-`chunks_used`, and `metadata`. `retrieve_node` stores the user's question in
+`guardrail_result`, `routing_decision`, `sources`, `relevant_sources`,
+`relevant_tool_artefacts`, `grading_results`, and `metadata`.
+`retrieve_node` stores the user's question in
 `original_query` **once** (only when it is still `None`), so the
 `rewrite_query` node can set `rewritten_query` without losing what the user
-actually asked. `retrieval_attempts` is incremented on every retrieve pass and
+actually asked. The retrieve node also records how many chunks it pulled into
+`metadata["chunks_retrieved"]` — a metadata entry, not a top-level field —
+which `_extract_reasoning_steps` reads back as the API response's
+`chunks_used` (falling back to `len(sources)` when it is 0).
+`retrieval_attempts` is incremented on every retrieve pass and
 is what stops the loop: at `GraphConfig.max_retrieval_attempts` (default **2**)
 the `retrieve` node emits a fallback message instead of a tool call and the
 graph ends — no third search.

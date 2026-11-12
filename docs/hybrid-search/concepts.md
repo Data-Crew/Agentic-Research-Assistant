@@ -17,9 +17,11 @@ Swagger results without reading every Python file first.
 ## 1. Data path (ingest → index → query)
 
 ```text
+data/ingest_pdfs/<profile>/<domain>/   (local PDFs)
 arXiv API
    │
    ├─ Airflow DAG arxiv_paper_ingestion   (daily cs.AI stream, domain tag cs-ai)
+   ├─ Airflow DAG family_directory_ingestion  (local files, domain = subdir)
    └─ tools/extend_domain.py              (playbook backfill, domain tag = playbook id)
    │
    ▼
@@ -38,7 +40,7 @@ FastAPI  POST /api/v1/hybrid-search/   (chunks only)
 
 | Stage | What happens | Primary code |
 |---|---|---|
-| Fetch + PDF parse | arXiv metadata + Docling text → Postgres | `airflow/dags/arxiv_ingestion/fetching.py`, `src/services/metadata_fetcher.py` |
+| Fetch + PDF parse | arXiv metadata or local file + Docling text → Postgres | `airflow/dags/arxiv_ingestion/fetching.py`, `airflow/dags/family_directory_ingestion.py`, `src/services/metadata_fetcher.py` |
 | Domain tags | `domains` JSON on paper (e.g. `cs-ai`, `knowledge-graphs`) | `src/services/arxiv/domains.py`, repositories |
 | Chunk + embed | Split text; call Jina; write knn vectors | indexing service used by `index_papers_hybrid` |
 | Index | Documents in `arxiv-papers-chunks` | `src/services/opensearch/index_config_hybrid.py` |
@@ -72,13 +74,15 @@ Defaults come from `CHUNKING__*` in `.env` (see `.env.example`), read into
 |---|---|---|
 | `chunk_size` | 600 | Target words per chunk |
 | `overlap_size` | 100 | Words repeated at each chunk boundary |
-| `min_chunk_size` | 100 | Sections shorter than this get merged, not dropped |
-| `section_based` | true | Prefer section boundaries over raw word windows |
+| `min_chunk_size` | 100 | Texts shorter than this are returned as one chunk, not windowed |
 
-`chunk_paper` prefers **section-based** chunking when the paper has parsed
-`sections`: a section of 100–800 words becomes one chunk, shorter sections are
-combined with neighbors, longer ones are split on word boundaries with the
-overlap. Without sections it falls back to plain word-window chunking. Each
+`chunk_paper` prefers **section-based** chunking whenever the paper has
+parsed `sections`; the thresholds are literals in `text_chunker.py`, not
+settings: a section under 100 words is merged with neighbors, 100–800 words
+becomes one chunk, and over 800 words is split on word boundaries with the
+`overlap_size` overlap. `ChunkingSettings.section_based` exists but
+`TextChunker` never reads it — passing `sections` is what switches the mode.
+Without sections it falls back to plain word-window chunking. Each
 chunk records `chunk_index`, `section_title`, `word_count`,
 `overlap_with_previous`/`overlap_with_next`, and a narrowed `page_start`/
 `page_end` from the section's per-block page spans (see §2b).

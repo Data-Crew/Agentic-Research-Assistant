@@ -11,7 +11,7 @@ startup guide — everything else lives behind it.
 ## Prerequisites
 
 - Docker Desktop (with Docker Compose)
-- Python 3.12+ and [`uv`](https://docs.astral.sh/uv/getting-started/installation/)
+- Python 3.12 (see `pyproject.toml`) and [`uv`](https://docs.astral.sh/uv/getting-started/installation/)
 - 8 GB+ RAM, 20 GB+ free disk
 - A `.env` with `JINA_API_KEY` and `LANGFUSE__*` (copy from `.env.example`)
 
@@ -22,11 +22,19 @@ cp .env.example .env   # then fill in JINA_API_KEY and LANGFUSE__* keys
 uv sync
 make start             # docker compose up --build -d
 make health
+
+# pull the default generation model into the Ollama container
+# (OLLAMA_MODEL=llama3.2:1b in .env.example):
+docker exec ara-ollama ollama pull llama3.2:1b
 ```
 
 Day-to-day: `make status`, `make logs`, `make stop`, `make help` (full target
 list). Direct equivalents: `docker compose ps`, `docker compose logs`,
 `docker compose down`.
+
+Some example queries use `llama3.2:3b` instead of the default — see
+[`docs/ingestion/example-queries.md`](docs/ingestion/example-queries.md);
+pull it the same way (`docker exec ara-ollama ollama pull llama3.2:3b`).
 
 Verify the API directly:
 
@@ -52,7 +60,7 @@ curl http://localhost:8000/api/v1/health
 The Langfuse stack also runs supporting containers you never operate day to
 day: `ara-langfuse-postgres` (host port 5433), `ara-langfuse-redis` (6380),
 `ara-langfuse-minio` (API 9090, console 9091), `ara-clickhouse` (internal only,
-no host port), and `ara-langfuse-worker` (no host port).
+no host port), and `ara-langfuse-worker` (publishes host port 3030).
 
 Three things that are **not** in that table:
 
@@ -166,9 +174,6 @@ the API hides, not endpoint tours. Index and rules:
 - API image is stale after code changes (missing `services.dgx` in
   `/api/v1/health`, `llm_backend` ignored):
   `docker compose up -d --build api`.
-- `make health` probes `http://localhost:8000/health`, which is not the
-  canonical path — verify the API with
-  `curl http://localhost:8000/api/v1/health` instead.
 
 ## Course archive
 
