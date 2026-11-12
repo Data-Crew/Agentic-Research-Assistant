@@ -18,6 +18,8 @@ anything that calls Jina or writes to OpenSearch.
 
 _Last updated: 2026-11-12 by Claude. Previous updates are kept below._
 
+**Gradio demo (2026-11-11, Devin, `feat/gradio-agentic-demo`).** The demo calls `POST /ask-agentic` with `domains` and `llm_backend`; usage notes in `docs/gradio-demo.md`.
+
 **`family_directory_ingestion` live (2026-11-12).** PR #5 merged
 (`0503f2b`), Airflow recreated with the read-only mounts. First run (via
 `airflow tasks test`, the DAG is still paused): `adopted=3`
@@ -101,8 +103,6 @@ re-embed a manual ingest. `compose.yml` gained read-only mounts
 Full unit suite passes. **Not done / pending owner:** the additive columns
 are applied by `startup()` on next Airflow/API boot — no manual migration was
 run; the DAG has not been triggered.
-
-**Gradio demo (2026-11-11, Devin, `feat/gradio-agentic-demo`).** The demo calls `POST /ask-agentic` with `domains` and `llm_backend`; usage notes in `docs/gradio-demo.md`.
 
 **Where we are (2026-11-11).** `feat/dgx-connection` is merged into `main`
 (PR #3, merge commit `eb37303`): the indexer fix (D-003/D-006), the recovery

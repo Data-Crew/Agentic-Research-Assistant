@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import gradio as gr
 import httpx
+from src.services.llm.backends import split_model_prefix
 
 logger = logging.getLogger(__name__)
 
@@ -73,17 +74,23 @@ def build_ask_payload(
 
     ``domains`` is the OR filter sent to the API; an empty selection becomes
     ``None`` so the whole index is searched. ``model`` stays ``None`` when the
-    user leaves it blank so the backend's configured default applies; a
-    ``dgx/`` or ``ollama/`` prefix is passed through untouched — the API
-    resolves it (see ``src/schemas/api/ask.py``).
+    user leaves it blank so the backend's configured default applies.
+
+    A model carrying a backend prefix (``dgx/…``, ``dgx:…``, ``ollama/…``,
+    ``ollama:…``, or the bare backend name, case-insensitive — detected with
+    the same ``split_model_prefix`` the API uses) already picks the backend,
+    so ``llm_backend`` is sent as ``None``: sending the selector's value too
+    would be a conflicting-backends 422 when they disagree.
     """
     domain_tags = merge_domain_tags(domains, extra_domains)
+    model_id = (model or "").strip() or None
+    prefix_backend, _ = split_model_prefix(model_id)
     return {
         "query": (query or "").strip(),
         "top_k": int(top_k),
         "use_hybrid": bool(use_hybrid),
-        "llm_backend": (llm_backend or "").strip() or None,
-        "model": (model or "").strip() or None,
+        "llm_backend": None if prefix_backend else ((llm_backend or "").strip() or None),
+        "model": model_id,
         "domains": domain_tags or None,
         "categories": parse_tag_list(categories) or None,
     }
@@ -123,13 +130,6 @@ def _format_score(score: Any) -> str:
         return ""
 
 
-def _snippet_peek(snippet: str, limit: int = 140) -> str:
-    snippet = (snippet or "").strip()
-    if len(snippet) <= limit:
-        return _escape(snippet)
-    return _escape(snippet[:limit].rsplit(" ", 1)[0].rstrip()) + "…"
-
-
 def _citation_as_dict(citation: Any) -> Dict[str, Any]:
     if isinstance(citation, dict):
         return citation
@@ -158,7 +158,7 @@ def _format_chunk_entry(chunk: Dict[str, Any]) -> str:
     snippet = (chunk.get("snippet") or "").strip()
     if snippet:
         snippet_html = (
-            f'<details class="ara-cite-snippet"><summary>{_snippet_peek(snippet)}</summary>'
+            '<details class="ara-cite-snippet"><summary>Snippet</summary>'
             f'<div class="ara-cite-snippet-body">{_escape(snippet)}</div></details>'
         )
 
@@ -685,12 +685,12 @@ def create_gradio_interface():
                     label="Model (optional)",
                     placeholder="backend default — e.g. llama3.2:1b or dgx/Qwen/Qwen3-Coder-Next-FP8",
                     info="Empty = the backend's configured default (OLLAMA_MODEL / DGX__MODEL). "
-                    "A `dgx/` or `ollama/` prefix overrides the backend control (resolved by the API).",
+                    "A `dgx/`, `dgx:`, `ollama/` or `ollama:` prefix picks the backend inline "
+                    "and overrides the backend control (resolved by the API).",
                 )
                 categories_tb = gr.Textbox(
                     label="arXiv categories (advanced)",
-                    placeholder="cs.AI, cs.LG — leave empty",
-                    info="Optional extra filter on top of domains; rarely needed.",
+                    info="Optional extra filter on top of domains; rarely needed, empty by default.",
                 )
 
         gr.Markdown("### Answer")
@@ -822,7 +822,7 @@ def main():
 
     interface = create_gradio_interface()
     interface.launch(
-        server_name="0.0.0.0",
+        server_name="127.0.0.1",
         server_port=7861,
         share=False,
         show_error=True,

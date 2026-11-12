@@ -12,6 +12,9 @@ uv run python gradio_launcher.py
 
 → <http://localhost:7861>
 
+The UI binds to `127.0.0.1` only — it is not reachable from other machines on
+the LAN.
+
 What must be up:
 
 - **The API** at `http://localhost:8000` (`uv run uvicorn src.main:app`). The UI
@@ -31,12 +34,19 @@ What must be up:
 - **Extra domain tags** — free text, comma/space separated, merged with the
   checkboxes. Use it for doc-level tags such as `irs:p596-2025` or
   `faa:edct-curator-protocol`.
-- **LLM backend** — `ollama` or `dgx`; sent as `llm_backend`. The DGX option is
-  only selectable when `/health` reports `services.dgx` (i.e. `DGX__*` is set).
-  If the API is unreachable or DGX fails, the API's 422/502 reason is shown.
+- **LLM backend** — `ollama` or `dgx`; sent as `llm_backend`. On load the UI
+  probes `GET /api/v1/health` and handles three cases: `services.dgx` present →
+  both backends selectable; health answers without `services.dgx` (the API only
+  reports it when `DGX__*` is configured) → the DGX option disappears and a note
+  explains why; the API does not answer at all → both stay selectable and the
+  ask shows a connection error with the URL. A reachable API that refuses a
+  DGX request still surfaces its 422/502 reason in the response — that is an
+  HTTP answer, not the "API down" case.
 - **Model (optional)** — empty sends `model: null`, so the backend's configured
   default applies (`OLLAMA_MODEL` / `DGX__MODEL`). Type an id to override; a
-  `dgx/` or `ollama/` prefix wins over the backend control (resolved API-side).
+  `dgx/`, `dgx:`, `ollama/` or `ollama:` prefix (bare `dgx`/`ollama` too,
+  any case) picks the backend inline, overrides the backend control, and the
+  UI then sends `llm_backend: null` so the API never sees a conflict.
 - **Search & generation options** (collapsed) — `top_k` (chunks retrieved,
   1–10), hybrid search toggle (BM25 + vector; off = keyword-only), and an
   optional arXiv `categories` filter, empty by default.
@@ -66,8 +76,9 @@ bodies and asserts: [`ingestion/example-queries.md`](./ingestion/example-queries
 | `ye-2009-ipu` (one document) | "Explain step-by-step how IPU works according to this paper" · "What is the main idea of the abstract?" · "What does this paper say IPF cannot control?" |
 | `irs-2025` | "What are the 2025 EIC AGI limits for married filing jointly by number of qualifying children?" · "What are the 8 qualifying child tests for the EIC?" · "What is the 2025 EIC investment income cap?" |
 | `irs:p596-2025` (extra tag) | "What are the maximum EIC amounts for 2025?" · "When should a taxpayer use Worksheet A versus Worksheet B for the EIC?" |
-| `faa-curator` (+ `irs:i1040sf-2025`) | EDCT curator-protocol generation — see example #23 in [`ingestion/example-queries.md`](./ingestion/example-queries.md) (needs `llama3.2:3b`) |
-| `knowledge-graphs`, `cs-ai` | No canned queries in `example-queries.md` yet — ask corpus questions directly with the domain checked |
+| `faa-curator` | Examples #22–23 in [`ingestion/example-queries.md`](./ingestion/example-queries.md): #22 asks for the main Schedule F concept classes (`irs:i1040sf-2025`), #23 generates the EDCT curator protocol (`irs:i1040sf-2025` + `faa-curator`); both use `llama3.2:3b` |
+| `knowledge-graphs` | #4: "Can a knowledge graph schema guide demographic constraints for population synthesis?" — select `knowledge-graphs` **and** `synthetic-population` together (OR union) |
+| `cs-ai` | No canned queries in `example-queries.md` yet — ask corpus questions directly with the domain checked |
 | *(none — whole index)* | "What is iterative proportional fitting?" |
 
 Request/response contract: [`agentic-rag/concepts.md`](./agentic-rag/concepts.md).

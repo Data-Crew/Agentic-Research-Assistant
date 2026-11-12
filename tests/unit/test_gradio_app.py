@@ -4,6 +4,7 @@ Pure functions only: request-body building and citation formatting. No Gradio
 launch, no HTTP, no API calls.
 """
 
+import pytest
 from src.gradio_app import build_ask_payload, format_citations_html
 
 # ---------------------------------------------------------------------------
@@ -41,11 +42,29 @@ def test_build_ask_payload_no_domains_searches_everything():
     assert payload["llm_backend"] == "ollama"
 
 
-def test_build_ask_payload_model_prefix_is_passed_through():
-    """The client does not resolve dgx//ollama prefixes — the API does."""
-    payload = build_ask_payload("q", 3, True, "ollama", "dgx/Qwen/Qwen3-Coder-Next-FP8", None, None, None)
-    assert payload["model"] == "dgx/Qwen/Qwen3-Coder-Next-FP8"
-    assert payload["llm_backend"] == "ollama"
+@pytest.mark.parametrize(
+    "model",
+    [
+        "dgx/Qwen/Qwen3-Coder-Next-FP8",
+        "dgx:Qwen/Qwen3-Coder-Next-FP8",
+        "ollama/llama3.2:1b",
+        "ollama:llama3.2:1b",
+        "DGX/Qwen/Qwen3-Coder-Next-FP8",
+        "dgx",
+    ],
+)
+def test_build_ask_payload_prefixed_model_nulls_llm_backend(model):
+    """A backend prefix already picks the backend — sending the selector's
+    llm_backend too would be a conflicting-backends 422 when they disagree."""
+    payload = build_ask_payload("q", 3, True, "ollama", model, None, None, None)
+    assert payload["model"] == model
+    assert payload["llm_backend"] is None
+
+
+def test_build_ask_payload_plain_model_keeps_selector_backend():
+    payload = build_ask_payload("q", 3, True, "dgx", "llama3.2:3b", None, None, None)
+    assert payload["model"] == "llama3.2:3b"
+    assert payload["llm_backend"] == "dgx"
 
 
 def test_build_ask_payload_dedupes_and_trims_tags():
@@ -167,3 +186,38 @@ def test_citations_empty_falls_back_to_sources():
 def test_citations_empty_sources_shows_empty_note():
     html = format_citations_html([], [])
     assert "No citations or sources" in html
+
+
+def test_citations_escapes_html_in_every_field():
+    html = format_citations_html(
+        [
+            _citation(
+                title='<script>alert(1)</script> & "R&D"',
+                section="<b>bold</b>",
+                snippet="a < b & c > d",
+                pdf_url='https://arxiv.org/pdf/1706.03762"onload="alert(1).pdf',
+            )
+        ],
+        [],
+    )
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "&lt;b&gt;bold&lt;/b&gt;" in html
+    assert "a &lt; b &amp; c &gt; d" in html
+    assert "&quot;" in html
+    # No raw injected tags survive
+    assert "<script>" not in html
+    assert "<img" not in html
+    assert "<b>" not in html
+
+
+def test_citations_escapes_html_in_sources_fallback():
+    html = format_citations_html([], ["<img src=x onerror=alert(1)>", "plain & simple"])
+    assert "&lt;img src=x onerror=alert(1)&gt;" in html
+    assert "plain &amp; simple" in html
+    assert "<img" not in html
+
+
+def test_citations_snippet_summary_is_fixed_and_text_appears_once():
+    html = format_citations_html([_citation(snippet="A short snippet.")], [])
+    assert "<summary>Snippet</summary>" in html
+    assert html.count("A short snippet.") == 1
