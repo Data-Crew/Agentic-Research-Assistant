@@ -18,6 +18,8 @@ anything that calls Jina or writes to OpenSearch.
 
 _Last updated: 2026-11-12 by Claude. Previous updates are kept below._
 
+**Gradio demo (2026-11-11, Devin, `feat/gradio-agentic-demo`).** The demo calls `POST /ask-agentic` with `domains` and `llm_backend`; usage notes in `docs/gradio-demo.md`.
+
 **`family_directory_ingestion` live (2026-11-12).** PR #5 merged
 (`0503f2b`), Airflow recreated with the read-only mounts. First run (via
 `airflow tasks test`, the DAG is still paused): `adopted=3`
