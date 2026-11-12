@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import List, Optional
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 from src.models.paper import Paper
 from src.schemas.arxiv.paper import PaperCreate
@@ -25,6 +25,21 @@ class PaperRepository:
     def get_by_arxiv_id(self, arxiv_id: str) -> Optional[Paper]:
         stmt = select(Paper).where(Paper.arxiv_id == arxiv_id)
         return self.session.scalar(stmt)
+
+    def get_local_papers_missing_content_hash(self) -> List[Paper]:
+        """Local-source papers whose content hash was never recorded."""
+        stmt = select(Paper).where(
+            Paper.source == "local",
+            or_(Paper.content_hash.is_(None), Paper.content_hash == ""),
+        )
+        return list(self.session.scalars(stmt))
+
+    def get_by_content_hash(self, content_hash: str, exclude_arxiv_id: Optional[str] = None) -> Optional[Paper]:
+        """Paper already storing this content hash, optionally excluding one arxiv_id."""
+        stmt = select(Paper).where(Paper.content_hash == content_hash)
+        if exclude_arxiv_id is not None:
+            stmt = stmt.where(Paper.arxiv_id != exclude_arxiv_id)
+        return self.session.scalars(stmt).first()
 
     def get_by_id(self, paper_id: UUID) -> Optional[Paper]:
         stmt = select(Paper).where(Paper.id == paper_id)

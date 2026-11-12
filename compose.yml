@@ -126,6 +126,9 @@ services:
       - ./airflow/plugins:/opt/airflow/plugins
       - ./src:/opt/airflow/src
       - ./agentic-playbooks:/opt/airflow/agentic-playbooks
+      # family_directory_ingestion DAG: local document tree + doc-id overrides (read-only)
+      - ./data/ingest_pdfs:/opt/airflow/data/ingest_pdfs:ro
+      - ./config:/opt/airflow/config:ro
     ports:
       - "8080:8080"
     # Command handled by entrypoint.sh

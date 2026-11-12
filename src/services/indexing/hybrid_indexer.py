@@ -49,25 +49,36 @@ class HybridIndexingService:
         logger.info("Hybrid indexing service initialized")
 
     @staticmethod
-    def _classify_state(ids_before: Optional[set], ids_after: Optional[set], expected_ids: Optional[set]) -> str:
+    def _classify_state(
+        ids_before: Optional[set],
+        ids_after: Optional[set],
+        expected_ids: Optional[set],
+        bulk_complete: bool = True,
+    ) -> str:
         """Classify a paper's state from the ids read back (D-006).
 
         :param ids_before: ids read before the bulk (None if that read failed)
         :param ids_after: ids read after the bulk/delete (None if it failed)
         :param expected_ids: the new ``{arxiv_id}:{i}`` set, or None when no
             bulk ran (embedding failure) so success is impossible
+        :param bulk_complete: False when the bulk raised or reported failures
         :returns: one of the STATUS_* constants
 
-        Known blind spot: ids cannot tell old content from new. Re-indexing a
-        paper that already held exactly ``{arxiv_id}:0..n-1`` with the same n,
-        when the bulk then writes nothing, still reads back as success with
-        the previous text. Harmless for an Airflow retry (same content); for a
-        re-ingest of an edited document, re-run it if the bulk logged an error.
+        Ids cannot tell old content from new: re-indexing a paper that already
+        held exactly ``{arxiv_id}:0..n-1`` with the same n reads back the same
+        set whether or not the bulk wrote anything. So success needs both the
+        expected ids AND a complete bulk. A bulk failure never upgrades a state
+        to success (D-006 forbids that); here it only downgrades one, which is
+        safe: the worst case is a retry of a paper that was in fact complete.
         """
         if ids_after is None:
             return STATUS_FAILED
         if expected_ids is not None and ids_after == expected_ids:
-            return STATUS_SUCCESS
+            if bulk_complete:
+                return STATUS_SUCCESS
+            # Same id set, but the bulk failed: old and new text may be mixed
+            # under those ids. Not success, so the caller retries.
+            return STATUS_MIXED_CHUNKS
         if ids_before is not None and ids_after == ids_before:
             return STATUS_FAILED_NO_WRITE
         return STATUS_MIXED_CHUNKS
@@ -245,7 +256,7 @@ class HybridIndexingService:
 
         # Step 7: classify by what OpenSearch actually shows now
         ids_after = self.opensearch_client.get_chunk_ids(arxiv_id)
-        status = self._classify_state(ids_before, ids_after, expected_ids=expected_ids)
+        status = self._classify_state(ids_before, ids_after, expected_ids=expected_ids, bulk_complete=bulk_complete)
         self._log_state(arxiv_id, status, chunk_count, total_tokens)
 
         is_success = status == STATUS_SUCCESS

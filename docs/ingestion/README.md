@@ -19,15 +19,40 @@ docs/ingestion/
 ## Families vs domains
 
 A **profile family** is how a class of documents is parsed, tagged, guarded, and
-queried. A **domain** is a niche inside that family.
+queried. A **domain** is a niche inside that family — a subdirectory of the
+family directory.
 
 | Family | What | Sources today | Example domains |
 |---|---|---|---|
-| `scientific` | Research literature for methods / algorithms | Airflow arXiv DAG **and** local PDFs | `cs-ai`, `synthetic-population`, `knowledge-graphs` |
-| `operational` | Manuals, forms, instructions, technical publications | **Local PDFs only** (DAG later when a continuous feed exists) | `irs-2025`, later `faa-…` |
+| `scientific` | Research literature for methods / algorithms | Airflow arXiv DAG **and** family directory (`data/ingest_pdfs/scientific/<domain>/`) | `cs-ai`, `synthetic-population`, `knowledge-graphs` |
+| `operational` | Manuals, forms, instructions, technical publications | Family directory (`data/ingest_pdfs/operational/<domain>/`) + manual CLI | `irs-2025`, later `faa-…` |
 
 FAA is **not** a third family. It is another **domain inside `operational`**
 with a tag such as `faa-…`.
+
+## Where local documents live
+
+Local documents for the directory DAG live under:
+
+```text
+data/ingest_pdfs/<profile>/<domain>/<file>
+```
+
+- `<profile>` = family (`scientific`, `operational`)
+- `<domain>` = the niche tag — just create the subdirectory
+- extensions: `.pdf`, `.md`, `.yaml`, `.yml`
+
+The `family_directory_ingestion` Airflow DAG (Mon & Thu 07:00 UTC) walks this
+tree, detects changes by content sha256 stored in Postgres
+(`papers.content_hash` / `papers.source_path`), and only parses + indexes what
+is new or revised. Files directly under `data/ingest_pdfs/<profile>/` (the
+old flat layout) are **not** read — move them into a `<domain>/` subdirectory.
+Doc-id overrides live in `config/ingest_ids.yaml` (see
+[`local-source.md`](./local-source.md#doc-ids-configingest_idsyaml)).
+
+`tools/ingest_local.py` remains the manual path for a one-off file anywhere on
+disk; it shares the same parsing/indexing code
+(`src/services/ingestion/local.py`).
 
 ## Shared index, `domains` scoping
 
@@ -58,10 +83,15 @@ Every locally ingested file is **dual-tagged**: one domain tag and one doc tag.
 
 ## Extensibility
 
-- **Inward:** add more domains to a family (e.g. IRS → FAA inside `operational`; `knowledge-graphs` inside `scientific`).
+- **Inward:** add more domains to a family = create
+  `data/ingest_pdfs/<profile>/<new-domain>/` and drop files in. Add a family =
+  create `data/ingest_pdfs/<new-profile>/` and list it in
+  `FAMILY_DIRECTORY_PROFILES` (`src/services/ingestion/local.py`) — same DAG,
+  same index.
 - **Outward:** add a new `--profile` only when the document shape, chunking, or guardrail no longer fits `scientific` or `operational`.
 
-Growing inward does **not** require new FastAPI apps or new indexes.
+Growing inward does **not** require new FastAPI apps, new indexes, or a new
+pipeline.
 
 ## Next steps
 
