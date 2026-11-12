@@ -50,8 +50,12 @@ Each file maps to a `papers.arxiv_id`. Resolution order:
 
 1. **`config/ingest_ids.yaml`** — key `<profile>/<domain>/<file>`, value the
    doc id. If an entry exists it wins over the derived id.
-2. Otherwise `derive_doc_id` (profile + domain + filename) — stable, so the
-   same file always maps to the same id.
+2. Otherwise `derive_doc_id` — stable, so the same file always maps to the
+   same id. For `operational` it is `<prefix>:<file stem>` (e.g. `irs:p596`);
+   for `scientific` it is the file stem alone, **without the domain**. Two
+   files with the same name in different domains therefore collide: the DAG
+   reports both as an id collision and ingests neither until this manifest
+   gives them distinct ids.
 
 The file is versioned with the repo and mounted read-only into the Airflow
 container (`/opt/airflow/config`). Current entries keep the curated ids of the
@@ -64,7 +68,11 @@ hand-ingested documents so the DAG **adopts** them instead of duplicating:
 ```
 
 Add an entry whenever a file's derived id would not match the id you want
-(e.g. preserving a curated `irs:…` id).
+(e.g. preserving a curated `irs:…` id) or would collide with another file.
+
+Moving a file to another domain folder re-ingests it so the new tag reaches
+the index (the old tag stays: domains are merged). Re-ingests keep the row's
+title, authors and published date; the abstract is re-derived.
 
 ## Hash, path and states (what the DAG stores)
 

@@ -682,9 +682,16 @@ async def _ingest_family_file(
         )
         return
 
-    if paper is not None and getattr(paper, "content_hash", None) == sha:
+    # The folder's domain must end up in the row's tags. Postgres merges
+    # domains on upsert and OpenSearch copies them onto every chunk, so a
+    # file that lands in a domain its row does not carry yet is re-ingested
+    # (the union keeps the old tag too). A move inside a domain the row
+    # already has stays a path-only update.
+    domain_missing = paper is not None and entry.domain not in (getattr(paper, "domains", None) or [])
+
+    if paper is not None and getattr(paper, "content_hash", None) == sha and not domain_missing:
         if getattr(paper, "source_path", None) != entry.rel_path:
-            # Same document, new folder: update only the relative path.
+            # Same document, new folder in a domain it already has: path only.
             paper.source_path = entry.rel_path
             repo.update(paper)
             report["moved"].append(doc_id)
@@ -692,7 +699,7 @@ async def _ingest_family_file(
             report["skipped"].append(doc_id)
         return
 
-    if paper is not None and not getattr(paper, "content_hash", None):
+    if paper is not None and not getattr(paper, "content_hash", None) and not domain_missing:
         # Hand-ingested before hashes existed: adopt it — but only when the
         # index already holds chunks for this id. Zero chunks means the row
         # was never successfully indexed (failed manual ingest, a crash
@@ -721,8 +728,23 @@ async def _ingest_family_file(
         outcome = "ingested"
     elif getattr(paper, "content_hash", None) == CONTENT_HASH_RETRY:
         outcome = "retried"  # sentinel from an earlier incomplete index
+    elif getattr(paper, "content_hash", None) == sha:
+        outcome = "moved"  # same content, re-ingested only to add the new domain tag
     else:
         outcome = "revised"
+
+    # Re-ingesting an existing row must not replace its curated metadata with
+    # values derived from the file (a title would become the file name). The
+    # abstract is re-derived on purpose: the content may have changed.
+    curated: dict = {}
+    if paper is not None:
+        if getattr(paper, "title", None):
+            curated["title"] = paper.title
+        if getattr(paper, "authors", None):
+            curated["authors"] = ", ".join(paper.authors)
+        published = getattr(paper, "published_date", None)
+        if published is not None:
+            curated["published_date"] = published.isoformat() if hasattr(published, "isoformat") else str(published)
 
     try:
         result = await ingest_document(
@@ -732,6 +754,7 @@ async def _ingest_family_file(
             [entry.domain],
             session=session,
             deps=deps,
+            **curated,
         )
     except Exception as exc:
         result = {"status": "error", "error": str(exc)}
@@ -771,6 +794,20 @@ async def _ingest_family_file(
             stored.content_hash = CONTENT_HASH_RETRY
             stored.source_path = entry.rel_path
             repo.update(stored)
+
+
+def _colliding_doc_ids(entries: Sequence[FamilyFile], overrides: dict[str, str]) -> dict[str, list[str]]:
+    """Doc ids that more than one file resolves to, with those files' paths.
+
+    ``derive_doc_id`` does not include the domain for the scientific family,
+    so ``scientific/a/notes.md`` and ``scientific/b/notes.md`` both become
+    ``notes``; an override can also map two files to one id by mistake.
+    """
+    by_id: dict[str, list[str]] = {}
+    for entry in entries:
+        doc_id = resolve_doc_id(entry.path, entry.profile, entry.domain, overrides)
+        by_id.setdefault(doc_id, []).append(entry.rel_path)
+    return {doc_id: files for doc_id, files in by_id.items() if len(files) > 1}
 
 
 async def run_family_directory_ingestion(
@@ -818,8 +855,28 @@ async def run_family_directory_ingestion(
     with database.get_session() as session:
         repo = deps.paper_repository(session)
         _seed_local_file_hashes(repo, ingest_root, report, os_client)
-        for entry in iter_family_files(ingest_root, profiles):
+        entries = list(iter_family_files(ingest_root, profiles))
+        colliding = _colliding_doc_ids(entries, overrides)
+        for entry in entries:
             report["files_seen"] += 1
+            doc_id = resolve_doc_id(entry.path, entry.profile, entry.domain, overrides)
+            if doc_id in colliding:
+                # Two files resolving to one id would overwrite each other on
+                # every run (each looks like a revision of the other). Neither
+                # is ingested until config/ingest_ids.yaml gives them distinct ids.
+                others = [f for f in colliding[doc_id] if f != entry.rel_path]
+                report["failed"].append(
+                    {
+                        "file": entry.rel_path,
+                        "doc_id": doc_id,
+                        "stage": "id_collision",
+                        "error": (
+                            f"doc id {doc_id!r} also resolved for {', '.join(others)}; "
+                            "add distinct entries to config/ingest_ids.yaml"
+                        ),
+                    }
+                )
+                continue
             try:
                 await _ingest_family_file(repo, session, entry, overrides, deps, report, os_client)
             except Exception as exc:  # last resort: never lose the siblings

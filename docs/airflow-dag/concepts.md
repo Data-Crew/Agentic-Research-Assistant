@@ -282,10 +282,19 @@ Each `papers` row stores `content_hash` (sha256 of the file) and
 2. **Doc id**: `config/ingest_ids.yaml` (`<profile>/<domain>/<file>` → id)
    wins; otherwise `derive_doc_id` (stable: same file → same `arxiv_id`).
    If the manifest is missing the run fails before processing anything.
+   `derive_doc_id` does not include the domain for `scientific`, so two files
+   with the same name in different domains resolve to one id: both are
+   reported as an **id collision** and neither is ingested until the manifest
+   gives them distinct ids (otherwise each would overwrite the other on every
+   run).
 3. **Duplicate**: another `arxiv_id` already stores this sha256 → skip,
    report "duplicado de X", no new row.
 4. **Same id + same hash**: skip; if only the folder changed, update
-   `source_path` (a move, not a revision — no reindex).
+   `source_path` (a move, not a revision — no reindex). If the new folder is a
+   domain the row does not carry yet, the file is **re-ingested** so the tag
+   reaches Postgres and every chunk (domains are merged, so the old tag stays);
+   it is still reported as moved. Adoption into a domain the row lacks
+   re-ingests for the same reason.
 5. **Same id + empty hash** (hand-ingested before hashes existed): **adopt** —
    store hash + path, no Jina, no reindex — but only when OpenSearch already
    holds chunks for that id. Zero chunks means the row was never successfully
@@ -296,6 +305,9 @@ Each `papers` row stores `content_hash` (sha256 of the file) and
    index's chunks.)
 6. **No row**: new file → parse, upsert, index.
 7. **Same id + different hash**: revision → re-ingest, update hash + path.
+   A re-ingest keeps the row's stored title, authors and published date (a
+   curated title is not replaced by the file name); the abstract is
+   re-derived from the new content.
    When the stored hash is the retry sentinel (below) the report calls it a
    **retry** ("reintento"), not a revision.
 

@@ -63,7 +63,23 @@ class FakeRepo:
         return paper
 
 
-def make_paper(arxiv_id, *, source="local", content_hash=None, source_path=None, pdf_url="file:///nowhere/x.pdf"):
+#: Domains the fixture folders use. A stored row normally already carries the
+#: tag of the folder it was ingested from, so make_paper defaults to these.
+FIXTURE_DOMAINS = ["synthetic-population", "irs-2025", "faa-curator"]
+
+
+def make_paper(
+    arxiv_id,
+    *,
+    source="local",
+    content_hash=None,
+    source_path=None,
+    pdf_url="file:///nowhere/x.pdf",
+    domains=None,
+    title=None,
+    authors=None,
+    published_date=None,
+):
     return SimpleNamespace(
         id=f"id-{arxiv_id}",
         arxiv_id=arxiv_id,
@@ -71,7 +87,10 @@ def make_paper(arxiv_id, *, source="local", content_hash=None, source_path=None,
         content_hash=content_hash,
         source_path=source_path,
         pdf_url=pdf_url,
-        domains=[],
+        domains=list(FIXTURE_DOMAINS if domains is None else domains),
+        title=title,
+        authors=authors,
+        published_date=published_date,
     )
 
 
@@ -801,3 +820,150 @@ async def test_profiles_param_limits_the_walk(tmp_path):
 
     assert report["ingested"] == ["irs:o"]
     assert "s" not in repo.papers
+
+
+# --- Devin Review on PR #5: id collisions, domain moves, curated metadata ---
+
+
+@pytest.mark.asyncio
+async def test_same_file_name_in_two_domains_is_an_id_collision(tmp_path):
+    """scientific/a/notes.md and scientific/b/notes.md both derive `notes`:
+    neither is ingested, both are reported, nothing overwrites anything."""
+    a = domain_dir(tmp_path, "scientific", "synthetic-population")
+    b = domain_dir(tmp_path, "scientific", "knowledge-graphs")
+    (a / "notes.md").write_text("first " * 30)
+    (b / "notes.md").write_text("second " * 30)
+    sibling = a / "other.md"
+    sibling.write_text("independent " * 30)
+    repo = FakeRepo()
+
+    report, indexing_service, _ = await run(tmp_path, repo)
+
+    collisions = [f for f in report["failed"] if f.get("stage") == "id_collision"]
+    assert sorted(f["file"] for f in collisions) == [
+        "scientific/knowledge-graphs/notes.md",
+        "scientific/synthetic-population/notes.md",
+    ]
+    assert all(f["doc_id"] == "notes" for f in collisions)
+    assert "notes" not in repo.papers
+    # the colliding pair does not block an unrelated sibling
+    assert report["ingested"] == ["other"]
+    indexing_service.index_papers_batch.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_override_resolves_a_name_collision(tmp_path):
+    a = domain_dir(tmp_path, "scientific", "synthetic-population")
+    b = domain_dir(tmp_path, "scientific", "knowledge-graphs")
+    (a / "notes.md").write_text("first " * 30)
+    (b / "notes.md").write_text("second " * 30)
+    ids = tmp_path / "ids.yaml"
+    ids.write_text("'scientific/knowledge-graphs/notes.md': kg-notes\n")
+    repo = FakeRepo()
+    deps, _, _ = build_deps(repo)
+
+    report = await local.run_family_directory_ingestion(tmp_path, ids_file=ids, deps=deps)
+
+    assert sorted(report["ingested"]) == ["kg-notes", "notes"]
+    assert not report["failed"]
+
+
+@pytest.mark.asyncio
+async def test_unchanged_file_moved_to_a_new_domain_is_reingested_with_both_tags(tmp_path):
+    """Same content, new domain folder: the tag must reach Postgres and the
+    chunks, so it is re-ingested (domains are merged, the old one stays)."""
+    d = domain_dir(tmp_path, "operational", "faa-curator")
+    pdf = d / "p596.pdf"
+    pdf.write_bytes(b"%PDF-1.4 same content")
+    sha = local.file_sha256(pdf)
+    repo = FakeRepo(
+        [
+            make_paper(
+                "faa:p596",
+                content_hash=sha,
+                source_path="operational/irs-2025/p596.pdf",
+                domains=["irs-2025", "faa:p596"],
+            )
+        ]
+    )
+
+    report, indexing_service, _ = await run(tmp_path, repo)
+
+    assert report["moved"] == ["faa:p596"]
+    indexing_service.index_papers_batch.assert_awaited_once()
+    paper = repo.papers["faa:p596"]
+    assert "faa-curator" in paper.domains and "irs-2025" in paper.domains
+    assert paper.source_path == "operational/faa-curator/p596.pdf"
+    assert paper.content_hash == sha
+
+
+@pytest.mark.asyncio
+async def test_move_inside_a_domain_the_row_has_is_path_only(tmp_path):
+    d = domain_dir(tmp_path, "operational", "irs-2025")
+    pdf = d / "p596.pdf"
+    pdf.write_bytes(b"%PDF-1.4 same content")
+    repo = FakeRepo(
+        [
+            make_paper(
+                "irs:p596-2025",
+                content_hash=local.file_sha256(pdf),
+                source_path="operational/p596.pdf",
+                domains=["irs-2025"],
+            )
+        ]
+    )
+
+    report, indexing_service, _ = await run(tmp_path, repo)
+
+    assert report["moved"] == ["irs:p596-2025"]
+    indexing_service.index_papers_batch.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_adoption_into_a_domain_the_row_lacks_reingests(tmp_path):
+    d = domain_dir(tmp_path, "operational", "irs-2025")
+    (d / "p596.pdf").write_bytes(b"%PDF-1.4 fake")
+    repo = FakeRepo([make_paper("irs:p596-2025", domains=["irs:p596-2025"])])
+
+    report, indexing_service, os_client = await run(tmp_path, repo, chunk_counts={"irs:p596-2025": 54})
+
+    assert report["adopted"] == []
+    assert report["revised"] == ["irs:p596-2025"]
+    assert os_client.count_calls == []  # never reached the adoption check
+    assert "irs-2025" in repo.papers["irs:p596-2025"].domains
+    indexing_service.index_papers_batch.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_revision_keeps_curated_title_authors_and_date(tmp_path):
+    """A revised file must not get its title replaced by the file name."""
+    from datetime import datetime, timezone
+
+    d = domain_dir(tmp_path, "scientific", "synthetic-population")
+    md = d / "Methodology_to_match.md"
+    md.write_text("# Intro\n\n" + "revised content " * 40)
+    published = datetime(2009, 1, 1, tzinfo=timezone.utc)
+    repo = FakeRepo(
+        [
+            make_paper(
+                "ye-2009-ipu",
+                content_hash="b" * 64,
+                source_path="scientific/synthetic-population/Methodology_to_match.md",
+                domains=["synthetic-population", "ye-2009-ipu"],
+                title="Ye 2009 — Methodology to match distributions",
+                authors=["Xin Ye", "Karthik Konduri"],
+                published_date=published,
+            )
+        ]
+    )
+    ids = tmp_path / "ids.yaml"
+    ids.write_text("'scientific/synthetic-population/Methodology_to_match.md': ye-2009-ipu\n")
+    deps, _, _ = build_deps(repo)
+
+    report = await local.run_family_directory_ingestion(tmp_path, ids_file=ids, deps=deps)
+
+    assert report["revised"] == ["ye-2009-ipu"]
+    paper = repo.papers["ye-2009-ipu"]
+    assert paper.title == "Ye 2009 — Methodology to match distributions"
+    assert paper.authors == ["Xin Ye", "Karthik Konduri"]
+    assert paper.published_date == published

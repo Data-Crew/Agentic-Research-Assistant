@@ -16,7 +16,30 @@ anything that calls Jina or writes to OpenSearch.
 
 ## Current state
 
-_Last updated: 2026-11-11 by Devin. Previous updates are kept below._
+_Last updated: 2026-11-11 by Claude. Previous updates are kept below._
+
+**Devin Review fixes on PR #5 (Claude, 2026-11-11, `feat/family-ingestion-dag`).**
+Four flags, all confirmed against the code and fixed:
+1. *Failed revision sealed with old text.* `HybridIndexingService` classified
+   a paper as `success` whenever the ids read back equalled `{id}:0..n-1`. A
+   revision with the same chunk count re-uses those ids, so a bulk that wrote
+   nothing still read back as success and the DAG stored the new hash over
+   the old text. `success` now requires the expected ids **and** a complete
+   bulk; a raised or partial bulk with matching ids is `mixed_chunks`. This
+   closes the blind spot noted in the 2026-11-09 review. A bulk failure only
+   downgrades a state, never upgrades one (D-006 still holds).
+2. *Same file name in two domains.* `derive_doc_id` omits the domain for
+   `scientific`, so both files resolved to one id and overwrote each other on
+   every run. Colliding ids are now reported as `id_collision` and neither
+   file is ingested until `config/ingest_ids.yaml` separates them.
+3. *Move to another domain kept the old tags.* A same-hash file in a domain
+   the row lacks (or an adoption into one) is now re-ingested so the tag
+   reaches Postgres and the chunks; moves within a known domain stay
+   path-only.
+4. *Revisions replaced curated titles.* Re-ingests now pass the stored title,
+   authors and published date; the abstract is re-derived.
+
+9 tests added (6 fail on the previous code); 469 unit tests pass.
 
 **Family directory DAG implemented (Devin, 2026-11-11, branch
 `feat/family-ingestion-dag`, not pushed).** Second ingestion DAG
