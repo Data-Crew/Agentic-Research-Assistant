@@ -16,7 +16,18 @@ anything that calls Jina or writes to OpenSearch.
 
 ## Current state
 
-_Last updated: 2026-11-11 by Claude. Previous updates are kept below._
+_Last updated: 2026-11-12 by Claude. Previous updates are kept below._
+
+**`family_directory_ingestion` live (2026-11-12).** PR #5 merged
+(`0503f2b`), Airflow recreated with the read-only mounts. First run (via
+`airflow tasks test`, the DAG is still paused): `adopted=3`
+(`ye-2009-ipu`, `irs:p596-2025`, `irs:i1040sf-2025`), `missing=3` from the
+seed (their `pdf_url` still points to the old flat paths), `failed=0`, no
+Jina call, no OpenSearch write (3 read-only `_count` requests). Second run:
+"nothing to do (3 file(s) seen, all unchanged)". The run first failed on
+INC-003, patched in the container and fixed on `fix/airflow-arxiv-cache-dir`.
+Next: merge that fix, recreate Airflow, unpause the DAG; then audit the
+Gradio branch (`feat/gradio-agentic-demo`).
 
 **Devin Review fixes on PR #5 (Claude, 2026-11-11, `feat/family-ingestion-dag`).**
 Four flags, all confirmed against the code and fixed:
@@ -494,6 +505,27 @@ into `feat/dgx-connection` (PR #1, 2026-11-10) but **not into `main` yet**. From
 ---
 
 ## Incidents
+
+### INC-003 — The ingest_pdfs mount broke settings loading in Airflow (2026-11-12)
+
+- **What happened.** PR #5 bind-mounted `./data/ingest_pdfs` at
+  `/opt/airflow/data/ingest_pdfs`, so Docker created `/opt/airflow/data` owned
+  by root. `.env` sets `ARXIV__PDF_CACHE_DIR=./data/arxiv_pdfs`, relative, which
+  inside Airflow (cwd `/opt/airflow`) is `/opt/airflow/data/arxiv_pdfs`.
+  `Settings` creates that directory when it loads (`validate_cache_dir`), and
+  the `airflow` user no longer could: `PermissionError`. Every task that loads
+  the project settings failed, `arxiv_paper_ingestion` included.
+- **Impact.** Caught on the first manual run of `family_directory_ingestion`
+  at 02:08 UTC, about 4 hours before the 06:00 UTC `arxiv_paper_ingestion`
+  run. No scheduled run failed. Unit tests and both audits missed it: they run
+  outside the container.
+- **Resolution.** Temporary: `chown airflow:airflow /opt/airflow/data` inside
+  the running container (lost on recreate). Permanent
+  (`fix/airflow-arxiv-cache-dir`): the Airflow service sets
+  `ARXIV__PDF_CACHE_DIR=/opt/airflow/arxiv_pdfs` in `compose.yml`. Nothing is
+  lost: that cache lived in the container layer and was never persisted.
+- **Lesson.** A change to container mounts or environment needs a real run in
+  the container before merging, not only unit tests.
 
 ### INC-002 — Devin went past an approval after a failed push (2026-11-09)
 
