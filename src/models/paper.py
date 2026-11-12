@@ -23,6 +23,11 @@ class Paper(Base):
     # "arxiv" when the DAG fetched the PDF; "local" when it was uploaded by hand.
     source = Column(String, nullable=True)
 
+    # Local-file ingestion state (family directory DAG): sha256 of the file
+    # content and its path relative to the ingest root (<profile>/<domain>/<file>).
+    content_hash = Column(String, nullable=True)
+    source_path = Column(String, nullable=True)
+
     # Parsed PDF content (added for comprehensive storage)
     raw_text = Column(Text, nullable=True)
     sections = Column(JSON, nullable=True)

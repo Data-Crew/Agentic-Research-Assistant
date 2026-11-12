@@ -7,8 +7,8 @@ family instead of a new domain tag.
 
 | Family | What | Origin today | Example domains | Chunker |
 |---|---|---|---|---|
-| `scientific` | Papers / methods | Airflow **and** local PDF | `cs-ai`, `synthetic-population`, `knowledge-graphs` | Existing paper chunker |
-| `operational` | Forms, instructions, publications | **Local PDF only** (DAG later) | `irs-2025`, later `faa-…` | Paper chunker as MVP; rule/line chunking is future |
+| `scientific` | Papers / methods | Airflow arXiv DAG **and** family directory | `cs-ai`, `synthetic-population`, `knowledge-graphs` | Existing paper chunker |
+| `operational` | Forms, instructions, publications | Family directory + manual CLI | `irs-2025`, later `faa-…` | Paper chunker as MVP; rule/line chunking is future |
 
 ### Scientific (`scientific`)
 
@@ -18,7 +18,8 @@ knowledge graphs as literature, attention, etc.
 Sources:
 
 - Airflow arXiv DAG (daily `cs.AI` plus playbook niches)
-- `tools/ingest_local.py --profile scientific`
+- `family_directory_ingestion` DAG over `data/ingest_pdfs/scientific/<domain>/`
+- `tools/ingest_local.py --profile scientific` for one-off files
 
 ### Operational (`operational`)
 
@@ -26,10 +27,13 @@ Manuals, forms, instructions, technical publications.
 
 Sources today:
 
-- `tools/ingest_local.py --profile operational`
+- `family_directory_ingestion` DAG over `data/ingest_pdfs/operational/<domain>/`
+- `tools/ingest_local.py --profile operational` for one-off files
 
-An Airflow DAG is allowed later, but is not promised. Document the current
-state: local PDFs only.
+Local documents live in the family directory layout
+`data/ingest_pdfs/<profile>/<domain>/<file>`; the directory name **is** the
+domain tag. See [`local-source.md`](./local-source.md) for placement, doc-id
+overrides, and the hash/adoption rules.
 
 ## FAA is not a new family
 
@@ -49,13 +53,15 @@ guardrail no longer fits `scientific` or `operational`.
 
 | Change | Action |
 |---|---|
-| More IRS PDFs | New domain tag `irs-…` inside `operational` |
-| FAA manuals | New domain tag `faa-…` inside `operational` |
+| More IRS PDFs | Drop them in `data/ingest_pdfs/operational/irs-…/` (or a new `irs-…` subdirectory) |
+| FAA manuals | New domain tag `faa-…`: `data/ingest_pdfs/operational/faa-…/` |
 | Legal contracts needing clause-level chunking | Consider new family `legal` |
 | Patient records needing HIPAA guardrails | Consider new family `medical` |
 
-Growing inward (new domain) does **not** require new FastAPI apps, new Postgres
-tables, or a new OpenSearch cluster.
+A new domain is a subdirectory; a new family is another entry in
+`FAMILY_DIRECTORY_PROFILES` — same DAG, same index. Growing inward (new
+domain) does **not** require new FastAPI apps, new Postgres tables, or a new
+OpenSearch cluster.
 
 ## Tag convention
 

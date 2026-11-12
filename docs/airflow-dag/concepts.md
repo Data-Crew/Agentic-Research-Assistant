@@ -1,13 +1,23 @@
-# Airflow ingestion pipeline
+# Airflow ingestion pipelines
 
-Explanatory guide to the **daily paper pipeline** — what each task does and how
-it feeds hybrid search / RAG.
+Explanatory guide to the **ingestion DAGs** — what each task does and how they
+feed hybrid search / RAG.
 
 **Ops & troubleshooting** (logs, clears, retries, Docker tips) live in
 [`debugging.md`](./debugging.md).  
 **How the OpenSearch index is queried** → [`concepts.md`](../hybrid-search/concepts.md).
 
-UI: [http://localhost:8080](http://localhost:8080) · DAG id: **`arxiv_paper_ingestion`** · login **`admin` / `admin`** (password reset: [`debugging.md`](./debugging.md#8-reset-airflow-ui-password))
+UI: [http://localhost:8080](http://localhost:8080) · login **`admin` / `admin`** (password reset: [`debugging.md`](./debugging.md#8-reset-airflow-ui-password))
+
+There are **two DAGs**, one Postgres and one OpenSearch index:
+
+| DAG id | Watches | Schedule |
+|---|---|---|
+| `arxiv_paper_ingestion` | arXiv (`cs-ai` + niche playbooks) | `0 6 * * 1-5` — Mon–Fri 06:00 UTC |
+| `family_directory_ingestion` | `data/ingest_pdfs/<profile>/<domain>/` local files | `0 7 * * 1,4` — Mon & Thu 07:00 UTC |
+
+Sections 1–6 describe the arXiv DAG; section 7 describes the family
+directory DAG.
 
 ---
 
@@ -222,3 +232,140 @@ flowchart TB
 
 After a successful run (or extend_domain backfill), validate with hybrid-search
 examples, then RAG — without re-reading the DAG code.
+
+---
+
+## 7. Second DAG: `family_directory_ingestion`
+
+Local documents enter the same Postgres table and the same OpenSearch index,
+tagged by family (`scientific` / `operational`) and domain. Instead of a
+schedule per source, one DAG walks the family directories:
+
+```text
+data/ingest_pdfs/<profile>/<domain>/<file>
+```
+
+- `<profile>` is the family — today `scientific` and `operational`. Adding a
+  family means creating the directory and listing it in
+  `FAMILY_DIRECTORY_PROFILES` (`src/services/ingestion/local.py`); no new
+  pipeline, no new index.
+- `<domain>` is the immediate subdirectory — the niche tag
+  (`synthetic-population`, `irs-2025`, `faa-…`). A new domain is just a new
+  subdirectory.
+- Accepted extensions: `.pdf`, `.md`, `.yaml`, `.yml`.
+- Files sitting **directly** under `data/ingest_pdfs/<profile>/` (the old flat
+  layout) are **not** read — only the two-level layout counts.
+
+### Schedule and wiring
+
+| Setting | Value |
+|---|---|
+| DAG id | `family_directory_ingestion` |
+| Schedule | `0 7 * * 1,4` — Mon & Thu **07:00 UTC** |
+| `max_active_runs` | `1` |
+| Retries | `0` — the next scheduled run is the retry (a failing file must not re-embed 3× per run) |
+| Catchup | `false` |
+| Tasks | single `ingest_family_directories` (`PythonOperator`) |
+
+It is **not** connected to `arxiv_paper_ingestion`. All logic lives in
+`src/services/ingestion/local.py` (shared with `tools/ingest_local.py`); the
+DAG file only wires the operator.
+
+### Change detection: sha256, not mtime
+
+Each `papers` row stores `content_hash` (sha256 of the file) and
+`source_path` (path relative to the ingest root). Per file, per run:
+
+1. **Seed** (before walking): local rows with an empty hash get theirs from
+   their stored `file://` pdf_url — see below — but only when the index
+   already holds chunks for that id. Never overwrites an existing hash.
+2. **Doc id**: `config/ingest_ids.yaml` (`<profile>/<domain>/<file>` → id)
+   wins; otherwise `derive_doc_id` (stable: same file → same `arxiv_id`).
+   If the manifest is missing the run fails before processing anything.
+   `derive_doc_id` does not include the domain for `scientific`, so two files
+   with the same name in different domains resolve to one id: both are
+   reported as an **id collision** and neither is ingested until the manifest
+   gives them distinct ids (otherwise each would overwrite the other on every
+   run).
+3. **Duplicate**: another `arxiv_id` already stores this sha256 → skip,
+   report "duplicado de X", no new row.
+4. **Same id + same hash**: skip; if only the folder changed, update
+   `source_path` (a move, not a revision — no reindex). If the new folder is a
+   domain the row does not carry yet, the file is **re-ingested** so the tag
+   reaches Postgres and every chunk (domains are merged, so the old tag stays);
+   it is still reported as moved. Adoption into a domain the row lacks
+   re-ingests for the same reason.
+5. **Same id + empty hash** (hand-ingested before hashes existed): **adopt** —
+   store hash + path, no Jina, no reindex — but only when OpenSearch already
+   holds chunks for that id. Zero chunks means the row was never successfully
+   indexed, so the file is re-ingested instead. (Residual cases: a crash
+   mid-bulk can leave a few chunks and the row would then be adopted
+   incompletely; and an old empty-hash row whose file was *replaced* on disk
+   before the first run is adopted with the new file's hash over the old
+   index's chunks.)
+6. **No row**: new file → parse, upsert, index.
+7. **Same id + different hash**: revision → re-ingest, update hash + path.
+   A re-ingest keeps the row's stored title, authors and published date (a
+   curated title is not replaced by the file name); the abstract is
+   re-derived from the new content.
+   When the stored hash is the retry sentinel (below) the report calls it a
+   **retry** ("reintento"), not a revision.
+
+Hash and path are stored **only after the indexer's read-back says
+`success`**. When a *new* file's index write does not fully succeed
+(`mixed_chunks`, `failed`, `failed_no_write`, or an error after the upsert),
+the row gets the sentinel `content_hash = "retry"` plus its path instead of
+an empty hash: the seed and adoption only touch an *empty* hash, so they
+leave the sentinel alone, the walk sees it differs from the file's sha256
+and re-ingests the file as a retry — a chunk count cannot tell a complete
+index from a partial one. A failed *revision* keeps its old real hash,
+which already forces the same retry. A parse error happens before the
+upsert, so no row exists and the next run ingests the file as new.
+`skipped_size` stores nothing. The same sentinel is written for an existing
+row with an empty hash that was re-ingested (zero chunks) and failed again.
+Failures never block siblings; any failed file makes the task fail at the
+end. A file whose stored sha256 came from a success or an adoption is never
+re-embedded; a file marked with the sentinel is re-embedded on purpose until
+it succeeds.
+
+PDFs larger than `pdf_parser.max_file_size_mb` (default 20 MB) are skipped
+**before** the parser runs — reported as "salteado por tamaño", no hash
+stored, task does not fail.
+
+### No-op runs
+
+If nothing is new or changed, the run parses nothing, calls no Jina and
+writes nothing to OpenSearch; the report says it did nothing. This is the
+normal case twice a week.
+
+### `file://` pdf_url translation
+
+Local rows keep host paths such as
+`file:///home/.../data/ingest_pdfs/operational/p596.pdf`. Inside the Airflow
+container the same tree is mounted at `/opt/airflow/data/ingest_pdfs`, so any
+`file://` containing the tramo `data/ingest_pdfs/` is resolved relative to
+that mount. A `file://` without that tramo (e.g. a `docs/` curator protocol)
+is ignored — never reported as missing. A translated path that does not exist
+is reported as "sin archivo" and the hash stays empty.
+
+### Container mount (one-time, owner)
+
+The `airflow` service mounts `./airflow/dags`, `./src`, `./airflow/plugins`,
+`./agentic-playbooks`, plus (added for this DAG, read-only):
+
+```yaml
+- ./data/ingest_pdfs:/opt/airflow/data/ingest_pdfs:ro
+- ./config:/opt/airflow/config:ro
+```
+
+Recreate the container so it sees the new mounts — **the owner runs this**:
+
+```bash
+docker compose up -d airflow
+```
+
+Until then the task **fails** with "ingest root not found" (the mount point
+does not exist in the container). The no-op case is different: the root
+exists and every file under `<profile>/<domain>/` is already ingested —
+nothing new or revised, so nothing is parsed, no Jina is called and
+OpenSearch is not written.

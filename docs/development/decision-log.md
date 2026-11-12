@@ -16,7 +16,91 @@ anything that calls Jina or writes to OpenSearch.
 
 ## Current state
 
-_Last updated: 2026-11-11 by Claude. Previous updates are kept below._
+_Last updated: 2026-11-12 by Claude. Previous updates are kept below._
+
+**`family_directory_ingestion` live (2026-11-12).** PR #5 merged
+(`0503f2b`), Airflow recreated with the read-only mounts. First run (via
+`airflow tasks test`, the DAG is still paused): `adopted=3`
+(`ye-2009-ipu`, `irs:p596-2025`, `irs:i1040sf-2025`), `missing=3` from the
+seed (their `pdf_url` still points to the old flat paths), `failed=0`, no
+Jina call, no OpenSearch write (3 read-only `_count` requests). Second run:
+"nothing to do (3 file(s) seen, all unchanged)". The run first failed on
+INC-003, patched in the container and fixed on `fix/airflow-arxiv-cache-dir`.
+Next: merge that fix, recreate Airflow, unpause the DAG; then audit the
+Gradio branch (`feat/gradio-agentic-demo`).
+
+**Devin Review fixes on PR #5 (Claude, 2026-11-11, `feat/family-ingestion-dag`).**
+Four flags, all confirmed against the code and fixed:
+1. *Failed revision sealed with old text.* `HybridIndexingService` classified
+   a paper as `success` whenever the ids read back equalled `{id}:0..n-1`. A
+   revision with the same chunk count re-uses those ids, so a bulk that wrote
+   nothing still read back as success and the DAG stored the new hash over
+   the old text. `success` now requires the expected ids **and** a complete
+   bulk; a raised or partial bulk with matching ids is `mixed_chunks`. This
+   closes the blind spot noted in the 2026-11-09 review. A bulk failure only
+   downgrades a state, never upgrades one (D-006 still holds).
+2. *Same file name in two domains.* `derive_doc_id` omits the domain for
+   `scientific`, so both files resolved to one id and overwrote each other on
+   every run. Colliding ids are now reported as `id_collision` and neither
+   file is ingested until `config/ingest_ids.yaml` separates them.
+3. *Move to another domain kept the old tags.* A same-hash file in a domain
+   the row lacks (or an adoption into one) is now re-ingested so the tag
+   reaches Postgres and the chunks; moves within a known domain stay
+   path-only.
+4. *Revisions replaced curated titles.* Re-ingests now pass the stored title,
+   authors and published date; the abstract is re-derived.
+
+9 tests added (6 fail on the previous code); 469 unit tests pass.
+
+**Family directory DAG implemented (Devin, 2026-11-11, branch
+`feat/family-ingestion-dag`, not pushed).** Second ingestion DAG
+`family_directory_ingestion` (`0 7 * * 1,4`, `catchup=False`,
+`max_active_runs=1`, `retries=0` — the next scheduled run is the retry so a
+failing file is not re-embedded 3× per run) walks
+`data/ingest_pdfs/<profile>/<domain>/<file>` —
+`profile` is the family (`scientific`, `operational`), the immediate
+subdirectory is the domain tag. Change detection is the sha256 of the content
+plus the path relative to the ingest root, stored on the `papers` row in two
+new additive columns (`content_hash`, `source_path`; `_ensure_papers_file_state_columns`
+in `PostgreSQLDatabase.startup`, same pattern as `domains`/`source`). Unchanged
+runs parse nothing, call no Jina and write nothing to OpenSearch. New and
+revised files go through `src/services/ingestion/local.py` — the same module
+`tools/ingest_local.py` now delegates to — so both paths share parsing,
+paper building, upsert and indexing (`setup_indices(force=False)`).
+`config/ingest_ids.yaml` maps `<profile>/<domain>/<file>` to a doc id and wins
+over `derive_doc_id` (seeded with `ye-2009-ipu`, `irs:p596-2025`,
+`irs:i1040sf-2025` so the DAG adopts the hand-ingested rows instead of
+duplicating them); if the manifest is missing the run fails before
+processing. A stored `file://` pdf_url containing `data/ingest_pdfs/` is
+resolved under the mounted root for the seed step; other `file://` URLs are
+ignored. Seed/adoption require a read-only `count` of chunks for the
+`arxiv_id` in OpenSearch — zero chunks means the row was never indexed, so
+the file is re-ingested instead of adopted/seeded; a failed count is
+reported as a failure. A chunk count cannot distinguish a complete index
+from a partial one, so a *new* file whose index write does not fully
+succeed (`mixed_chunks`, `failed`, `failed_no_write`, post-upsert error)
+gets `content_hash = "retry"` — a sentinel that seed/adoption ignore
+(empty-hash only) and the walk re-ingests as a reported "retried" run;
+failed revisions keep their old real hash, parse errors leave no row, and
+the CLI stores the same sentinel for failed hand ingests under
+`data/ingest_pdfs/`. Nothing is ever deleted. Residual adoption cases: a
+crash mid-bulk can leave some chunks, and an old empty-hash row whose file
+was replaced on disk before the first run adopts the new file's hash over
+the old index. Seed/adoption/path-only moves never call Jina or reindex;
+hash and path are
+stored only after the indexer's read-back says `success`, so failed files are
+retried next run and never block siblings. PDFs over
+`pdf_parser.max_file_size_mb` are skipped inside `ingest_document` before the
+parser (`skipped_size`, reported by both DAG and CLI as a size skip, not a
+failure). The CLI saves `content_hash`/`source_path` after a successful
+index when the file is under `data/ingest_pdfs/`, so the DAG does not
+re-embed a manual ingest. `compose.yml` gained read-only mounts
+`./data/ingest_pdfs:/opt/airflow/data/ingest_pdfs:ro` and
+`./config:/opt/airflow/config:ro`; until the owner recreates the container
+(`docker compose up -d airflow`) the task fails with "ingest root not found".
+Full unit suite passes. **Not done / pending owner:** the additive columns
+are applied by `startup()` on next Airflow/API boot — no manual migration was
+run; the DAG has not been triggered.
 
 **Gradio demo (2026-11-11, Devin, `feat/gradio-agentic-demo`).** The demo calls `POST /ask-agentic` with `domains` and `llm_backend`; usage notes in `docs/gradio-demo.md`.
 
@@ -26,9 +110,10 @@ of the 219 papers, the local re-ingests, the `source` fill, the `cs-ai` page
 backfill and the Devin Review fixes are all on `main`. Airflow and the API run
 `main`. Next: three implementation tasks drafted by Grok and reviewed by
 Claude, run by Devin in separate git worktrees from `main` —
-`feat/family-ingestion-dag` (second DAG, per-family directories) and
-`feat/gradio-agentic-demo` in parallel, then `docs/operator-readme` last so it
-describes the merged tree. Audit: Grok against each prompt, then Claude.
+`feat/family-ingestion-dag` (second DAG, per-family directories; implemented,
+see above) and `feat/gradio-agentic-demo` in parallel, then
+`docs/operator-readme` last so it describes the merged tree. Audit: Grok
+against each prompt, then Claude.
 
 **Review (Claude, 2026-11-09).** The branch matches D-003/D-004/D-006 and the
 dry-run matches the measured state. One fix was applied on the same branch:
@@ -422,6 +507,27 @@ into `feat/dgx-connection` (PR #1, 2026-11-10) but **not into `main` yet**. From
 ---
 
 ## Incidents
+
+### INC-003 — The ingest_pdfs mount broke settings loading in Airflow (2026-11-12)
+
+- **What happened.** PR #5 bind-mounted `./data/ingest_pdfs` at
+  `/opt/airflow/data/ingest_pdfs`, so Docker created `/opt/airflow/data` owned
+  by root. `.env` sets `ARXIV__PDF_CACHE_DIR=./data/arxiv_pdfs`, relative, which
+  inside Airflow (cwd `/opt/airflow`) is `/opt/airflow/data/arxiv_pdfs`.
+  `Settings` creates that directory when it loads (`validate_cache_dir`), and
+  the `airflow` user no longer could: `PermissionError`. Every task that loads
+  the project settings failed, `arxiv_paper_ingestion` included.
+- **Impact.** Caught on the first manual run of `family_directory_ingestion`
+  at 02:08 UTC, about 4 hours before the 06:00 UTC `arxiv_paper_ingestion`
+  run. No scheduled run failed. Unit tests and both audits missed it: they run
+  outside the container.
+- **Resolution.** Temporary: `chown airflow:airflow /opt/airflow/data` inside
+  the running container (lost on recreate). Permanent
+  (`fix/airflow-arxiv-cache-dir`): the Airflow service sets
+  `ARXIV__PDF_CACHE_DIR=/opt/airflow/arxiv_pdfs` in `compose.yml`. Nothing is
+  lost: that cache lived in the container layer and was never persisted.
+- **Lesson.** A change to container mounts or environment needs a real run in
+  the container before merging, not only unit tests.
 
 ### INC-002 — Devin went past an approval after a failed push (2026-11-09)
 

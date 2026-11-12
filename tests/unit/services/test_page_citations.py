@@ -214,9 +214,7 @@ class TestChunkerKeepsPages:
             }
         ]
 
-        chunks = chunker.chunk_paper(
-            title="T", abstract="A.", full_text="x", arxiv_id="d1", paper_id="1", sections=sections
-        )
+        chunks = chunker.chunk_paper(title="T", abstract="A.", full_text="x", arxiv_id="d1", paper_id="1", sections=sections)
 
         assert chunks
         assert chunks[0].metadata.page_start == 2
@@ -233,9 +231,7 @@ class TestChunkerKeepsPages:
         assert chunks[0].metadata.page_start == 5
 
     def test_metadata_defaults_to_no_pages(self):
-        meta = ChunkMetadata(
-            chunk_index=0, start_char=0, end_char=1, word_count=1, overlap_with_previous=0, overlap_with_next=0
-        )
+        meta = ChunkMetadata(chunk_index=0, start_char=0, end_char=1, word_count=1, overlap_with_previous=0, overlap_with_next=0)
 
         assert meta.page_start is None
         assert meta.page_end is None
@@ -356,9 +352,7 @@ class TestEnsurePageMapping:
         client.index_name = "arxiv-papers-chunks"
         client.client = MagicMock()
         client.client.indices.exists.return_value = True
-        client.client.indices.get_mapping.return_value = {
-            "arxiv-papers-chunks": {"mappings": {"properties": properties}}
-        }
+        client.client.indices.get_mapping.return_value = {"arxiv-papers-chunks": {"mappings": {"properties": properties}}}
         return client
 
     def test_adds_both_fields_when_absent(self):
@@ -423,8 +417,8 @@ class TestSectionsSurvivePersistence:
         assert dumped["blocks"][0]["page_start"] == 7
 
     def test_local_ingest_serializes_full_sections(self):
-        """tools/ingest_local.py must not hand-pick section fields."""
-        source = (pathlib.Path(__file__).parents[3] / "tools" / "ingest_local.py").read_text()
+        """src/services/ingestion/local.py must not hand-pick section fields."""
+        source = (pathlib.Path(__file__).parents[3] / "src" / "services" / "ingestion" / "local.py").read_text()
 
         assert '"sections": [s.model_dump() for s in pdf_content.sections]' in source
         assert '{"title": s.title, "content": s.content}' not in source

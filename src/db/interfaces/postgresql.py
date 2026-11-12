@@ -57,6 +57,7 @@ class PostgreSQLDatabase(BaseDatabase):
             # Lightweight additive migrations (create_all does not ALTER existing tables)
             self._ensure_papers_domains_column()
             self._ensure_papers_source_column()
+            self._ensure_papers_file_state_columns()
 
             # Check if any new tables were created
             updated_tables = inspector.get_table_names()
@@ -106,18 +107,37 @@ class PostgreSQLDatabase(BaseDatabase):
                 conn.execute(text("ALTER TABLE papers ADD COLUMN source VARCHAR"))
             logger.info("Added papers.source column")
         with self.engine.begin() as conn:
-            conn.execute(
-                text(
-                    "UPDATE papers SET source = 'arxiv' "
-                    "WHERE source IS NULL AND pdf_url ILIKE '%arxiv.org%'"
-                )
-            )
+            conn.execute(text("UPDATE papers SET source = 'arxiv' WHERE source IS NULL AND pdf_url ILIKE '%arxiv.org%'"))
             conn.execute(
                 text(
                     "UPDATE papers SET source = 'local' "
                     "WHERE source IS NULL AND (pdf_url IS NULL OR pdf_url NOT ILIKE '%arxiv.org%')"
                 )
             )
+
+    def _ensure_papers_file_state_columns(self) -> None:
+        """Add papers.content_hash / papers.source_path for local file ingestion.
+
+        The family directory DAG tracks each local document by the sha256 of
+        its content and its path relative to the ingest root, so it can tell a
+        revision from a move and skip unchanged files without calling Jina.
+        """
+        assert self.engine is not None
+        inspector = inspect(self.engine)
+        if "papers" not in inspector.get_table_names():
+            return
+        column_names = {col["name"] for col in inspector.get_columns("papers")}
+        statements = []
+        if "content_hash" not in column_names:
+            statements.append("ALTER TABLE papers ADD COLUMN content_hash VARCHAR")
+        if "source_path" not in column_names:
+            statements.append("ALTER TABLE papers ADD COLUMN source_path VARCHAR")
+        if not statements:
+            return
+        with self.engine.begin() as conn:
+            for statement in statements:
+                conn.execute(text(statement))
+        logger.info("Added papers.content_hash / papers.source_path columns for local file state")
 
     def teardown(self) -> None:
         """Close the database connection."""

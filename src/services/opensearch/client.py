@@ -150,11 +150,7 @@ class OpenSearchClient:
                 return False
             mapping = self.client.indices.get_mapping(index=self.index_name)
             properties = mapping.get(self.index_name, {}).get("mappings", {}).get("properties", {})
-            missing = {
-                name: {"type": "integer"}
-                for name in ("page_start", "page_end")
-                if name not in properties
-            }
+            missing = {name: {"type": "integer"} for name in ("page_start", "page_end") if name not in properties}
             if not missing:
                 return False
             self.client.indices.put_mapping(index=self.index_name, body={"properties": missing})
@@ -224,9 +220,7 @@ class OpenSearchClient:
         self, query: str, size: int = 10, from_: int = 0, categories: Optional[List[str]] = None, latest: bool = True
     ) -> Dict[str, Any]:
         """BM25 search for papers."""
-        return self._search_bm25_only(
-            query=query, size=size, from_=from_, categories=categories, domains=None, latest=latest
-        )
+        return self._search_bm25_only(query=query, size=size, from_=from_, categories=categories, domains=None, latest=latest)
 
     def search_chunks_vector(
         self,
@@ -516,6 +510,27 @@ class OpenSearchClient:
             return ids
         except Exception as e:
             logger.error(f"Error listing chunk ids for paper {arxiv_id}: {e}")
+            return None
+
+    def count_chunks_by_arxiv_id(self, arxiv_id: str) -> Optional[int]:
+        """Read-only count of a paper's chunks in the index.
+
+        Returns ``None`` when the query fails so callers can tell "read
+        failed" apart from "no chunks" (same contract as ``get_chunk_ids``).
+        Used by the family directory ingestion to verify a row is actually
+        indexed before adopting or seeding its content hash.
+
+        :param arxiv_id: ArXiv ID of the paper
+        :returns: Number of chunk documents, or None on error
+        """
+        try:
+            response = self.client.count(
+                index=self.index_name,
+                body={"query": {"term": {"arxiv_id": arxiv_id}}},
+            )
+            return int(response.get("count", 0))
+        except Exception as e:
+            logger.error(f"Error counting chunks for paper {arxiv_id}: {e}")
             return None
 
     def delete_chunks_not_in(self, arxiv_id: str, keep_ids) -> int:

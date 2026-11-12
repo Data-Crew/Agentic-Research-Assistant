@@ -167,6 +167,43 @@ async def test_incomplete_bulk_report_is_mixed_chunks():
 
 
 @pytest.mark.asyncio
+async def test_reindex_same_ids_with_failed_bulk_is_not_success():
+    """Revision with the same chunk count: the ids read back equal the expected
+    set even if the bulk wrote nothing. A raised bulk must not be success, or a
+    failed revision would be sealed with the old text (Devin Review, PR #5)."""
+    same = expected_ids(5)
+    service, os_mock, _ = make_service(5, id_reads=[same, same], bulk=RuntimeError("bulk down"))
+
+    stats = await service.index_paper(make_paper())
+
+    assert stats["status"] == STATUS_MIXED_CHUNKS
+    assert stats["errors"] == 1
+    assert stats["chunks_indexed"] == 0
+    os_mock.delete_chunks_not_in.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_reindex_same_ids_with_reported_bulk_failures_is_not_success():
+    same = expected_ids(5)
+    service, os_mock, _ = make_service(5, id_reads=[same, same], bulk={"success": 2, "failed": 3})
+
+    stats = await service.index_paper(make_paper())
+
+    assert stats["status"] == STATUS_MIXED_CHUNKS
+    os_mock.delete_chunks_not_in.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_reindex_same_ids_with_complete_bulk_is_success():
+    same = expected_ids(5)
+    service, _, _ = make_service(5, id_reads=[same, same], bulk={"success": 5, "failed": 0})
+
+    stats = await service.index_paper(make_paper())
+
+    assert stats["status"] == STATUS_SUCCESS
+
+
+@pytest.mark.asyncio
 async def test_success_deletes_only_ids_outside_the_new_set():
     """Complete bulk: delete keeps exactly the new ids, old randoms go away."""
     before = {"rand-old-1", f"{ARXIV_ID}:7"}  # random id + stale stable id

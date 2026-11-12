@@ -1,0 +1,13 @@
+# Doc id overrides for the family_directory_ingestion DAG.
+#
+# Key:   <profile>/<domain>/<filename>   (path relative to data/ingest_pdfs/)
+# Value: doc id stored as papers.arxiv_id
+#
+# When a key exists it wins over the id derived from the file name
+# (src.services.ingestion.local.derive_doc_id). Without an entry the derived
+# id is stable, but it may not match a document already ingested by hand —
+# these entries keep the curated ids so the DAG adopts the existing rows
+# instead of duplicating them.
+'scientific/synthetic-population/Methodology_to_match_distributions_of_both_househo.pdf': ye-2009-ipu
+'operational/irs-2025/p596.pdf': irs:p596-2025
+'operational/irs-2025/i1040sf.pdf': irs:i1040sf-2025
