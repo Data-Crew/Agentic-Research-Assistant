@@ -615,13 +615,13 @@ def create_gradio_interface():
     ask_inputs = []
 
     with gr.Blocks(
-        title="ARA — Semantic Intelligence Console",
+        title="ARA — Semantic Evidence Desk",
         theme=gr.themes.Soft(),
         css=CUSTOM_CSS,
     ) as interface:
         gr.Markdown(
             """
-            # ARA — Semantic Intelligence Console
+            # ARA — Semantic Evidence Desk
 
             Agentic question answering over the mixed index: **scientific** profiles
             (arXiv `cs-ai`, synthetic populations, knowledge graphs) and
