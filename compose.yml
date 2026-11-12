@@ -120,6 +120,12 @@ services:
       - OPENSEARCH__HOST=http://opensearch:9200
       - OLLAMA_HOST=http://ollama:11434
       - REDIS__HOST=redis
+      # .env sets ARXIV__PDF_CACHE_DIR=./data/arxiv_pdfs, which resolves to
+      # /opt/airflow/data/arxiv_pdfs here. The ingest_pdfs bind mount makes
+      # Docker create /opt/airflow/data as root, so the airflow user could no
+      # longer create that cache dir and every task failed loading settings.
+      # Keep the cache outside the mount's parent; it was never persisted.
+      - ARXIV__PDF_CACHE_DIR=/opt/airflow/arxiv_pdfs
     volumes:
       - ./airflow/dags:/opt/airflow/dags
       - airflow_logs:/opt/airflow/logs
