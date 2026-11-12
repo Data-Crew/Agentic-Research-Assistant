@@ -18,11 +18,27 @@ anything that calls Jina or writes to OpenSearch.
 
 _Last updated: 2026-11-12 by Claude. Previous updates are kept below._
 
+**Gradio demo merged (2026-11-12).** PR #7 (`43f4cf0`): "ARA — Semantic
+Evidence Desk", `uv run python gradio_launcher.py` → `127.0.0.1:7861`, calls
+`POST /ask-agentic` with `domains` and `llm_backend`; usage in
+`docs/gradio-demo.md`. Audited by Grok and Claude, fixes in `2030b9f`.
+`family_directory_ingestion` is unpaused (PR #6 `8f6626c` merged, Airflow
+recreated).
+
+**Stale API container.** `ara-api` runs an image built 2026-08-28, before
+the DGX backend (`9af0af8`). Its `/health` has no `services.dgx`, so Gradio
+hides DGX, and its `AskRequest` has no `llm_backend`: the field is silently
+dropped and every ask goes to Ollama. Fix: `docker compose up -d --build api`
+(no Jina, no OpenSearch writes), then check that `/api/v1/health` lists
+`dgx`. After code changes that the API serves, rebuild it.
+
+**Next:** prompt 1 (operator README and notebooks) on a new worktree.
+
 **Gradio demo (2026-11-11, Devin, `feat/gradio-agentic-demo`).** The demo calls `POST /ask-agentic` with `domains` and `llm_backend`; usage notes in `docs/gradio-demo.md`.
 
 **`family_directory_ingestion` live (2026-11-12).** PR #5 merged
 (`0503f2b`), Airflow recreated with the read-only mounts. First run (via
-`airflow tasks test`, the DAG is still paused): `adopted=3`
+`airflow tasks test`, the DAG was still paused then): `adopted=3`
 (`ye-2009-ipu`, `irs:p596-2025`, `irs:i1040sf-2025`), `missing=3` from the
 seed (their `pdf_url` still points to the old flat paths), `failed=0`, no
 Jina call, no OpenSearch write (3 read-only `_count` requests). Second run:
