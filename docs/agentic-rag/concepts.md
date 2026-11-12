@@ -176,6 +176,62 @@ flowchart TD
   generate_answer --> END3([END])
 ```
 
+### State, Context, and the three conditional edges
+
+Three mechanisms make the graph behave like an agent instead of a fixed
+pipeline. They map directly onto `src/services/agents/agentic_rag.py`
+(`_build_graph`) and `state.py`.
+
+**1. State — `AgentState` (a `TypedDict`, not a class).**
+[`state.py`](../../src/services/agents/state.py) carries `messages` with the
+`add_messages` reducer (each node appends; nothing overwrites the history),
+`original_query`, `rewritten_query`, `retrieval_attempts`,
+`guardrail_result`, `routing_decision`, `sources`, `relevant_sources`,
+`relevant_tool_artefacts`, `grading_results`, and `metadata`.
+`retrieve_node` stores the user's question in
+`original_query` **once** (only when it is still `None`), so the
+`rewrite_query` node can set `rewritten_query` without losing what the user
+actually asked. The retrieve node also records how many chunks it pulled into
+`metadata["chunks_retrieved"]` — a metadata entry, not a top-level field —
+which `_extract_reasoning_steps` reads back as the API response's
+`chunks_used` (falling back to `len(sources)` when it is 0).
+`retrieval_attempts` is incremented on every retrieve pass and
+is what stops the loop: at `GraphConfig.max_retrieval_attempts` (default **2**)
+the `retrieve` node emits a fallback message instead of a tool call and the
+graph ends — no third search.
+
+**2. Context — per-request dependencies, not graph state.**
+[`context.py`](../../src/services/agents/context.py) defines a `Context`
+dataclass holding the resolved LLM client plus the request-scoped values:
+`model_name`, `llm_backend`, `top_k`, `use_hybrid`, `categories`, `domains`,
+`guardrail_threshold`, `max_retrieval_attempts`. `AgenticRAGService.ask()`
+builds it **once per request** and passes it to `graph.ainvoke(...,
+context=...)`; nodes read it through LangGraph's `Runtime[Context]`. That is
+why the compiled graph is built once in `__init__` and reused for every
+request — filters never get baked into the graph.
+
+**3. Conditional edges — the three decisions.**
+`_build_graph` wires exactly three routing points:
+
+| Edge | Function | Decides |
+|---|---|---|
+| `guardrail → retrieve / out_of_scope` | `continue_after_guardrail` | LLM scope score vs `guardrail_threshold` (**60**): pass → retrieve; fail → polite rejection, no search |
+| `retrieve → tool_retrieve / END` | tools condition | Emits a `retrieve_papers` tool call → `tool_retrieve`; at `max_retrieval_attempts` or no tools → fallback message → END |
+| `grade_documents → generate_answer / rewrite_query` | routing on `routing_decision` | Chunks judged relevant → `generate_answer` → END; not relevant → `rewrite_query` → back to `retrieve` |
+
+`rewrite_query` appends a new human message with the reformulated question and
+sets `rewritten_query`, then loops back to `retrieve` — which is why a vague
+question can cost a second retrieval round before answering.
+
+`reasoning_steps` in the API response is still the **Python summary** built by
+`_extract_reasoning_steps` from the final state — not LangGraph state and not a
+LangGraph Studio trace.
+
+**Telegram:** an optional bot (`src/services/telegram/bot.py`, enabled with
+`TELEGRAM__*` in `.env`) calls the same retrieval + Ollama services directly —
+it does **not** go through the LangGraph agent. There is no dedicated doc;
+read the module when you need it.
+
 ---
 
 ## 4. How agentic retrieval relates to hybrid search

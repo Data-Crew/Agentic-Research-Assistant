@@ -187,6 +187,20 @@ In Langfuse UI, open the trace and confirm the score is attached.
 Full four-step pipeline (hybrid → ask → agentic → feedback):
 [`feedback-example-queries.md`](./feedback-example-queries.md).
 
+### 6c. Reading the dashboard
+
+- **Traces** lists one row per `ask-agentic` run (and per `/ask`/`/stream`
+  call, which trace internally via `RAGTracer` but never expose a `trace_id`).
+- Open a trace to see the span breakdown — guardrail, retrieval, document
+  grading, query rewrite, answer generation — plus token usage and latency per
+  span.
+- Scores submitted through `POST /api/v1/feedback` attach to the trace, so a
+  `-1` next to a run marks it as a bad answer worth investigating.
+- The Redis exact-match cache short-circuits repeat questions: the request
+  still gets a trace, but it returns before retrieval/generation spans — see
+  [`linear-rag/concepts.md`](../linear-rag/concepts.md) and the cache demo in
+  [`../../notebooks/rag/linear_vs_agentic.ipynb`](../../notebooks/rag/linear_vs_agentic.ipynb).
+
 ---
 
 ## Checklist

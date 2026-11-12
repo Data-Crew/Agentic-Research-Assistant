@@ -9,12 +9,18 @@ feed hybrid search / RAG.
 
 UI: [http://localhost:8080](http://localhost:8080) · login **`admin` / `admin`** (password reset: [`debugging.md`](./debugging.md#8-reset-airflow-ui-password))
 
-There are **two DAGs**, one Postgres and one OpenSearch index:
+There are **two ingestion DAGs**, one Postgres and one OpenSearch index —
+plus an unscheduled health-check DAG:
 
 | DAG id | Watches | Schedule |
 |---|---|---|
 | `arxiv_paper_ingestion` | arXiv (`cs-ai` + niche playbooks) | `0 6 * * 1-5` — Mon–Fri 06:00 UTC |
 | `family_directory_ingestion` | `data/ingest_pdfs/<profile>/<domain>/` local files | `0 7 * * 1,4` — Mon & Thu 07:00 UTC |
+| `hello_world_week1` | nothing — manual trigger only | `schedule=None` |
+
+`hello_world_week1` (`airflow/dags/hello_world_dag.py`) is a leftover
+week-1 scaffold: two tasks that print a greeting and probe API + Postgres
+connectivity. It never runs on a schedule and ingests nothing.
 
 Sections 1–6 describe the arXiv DAG; section 7 describes the family
 directory DAG.

@@ -1,7 +1,7 @@
 # Agentic Playbooks
 
 Reusable prompts, specs, domain assets, and skills that help an **agent or a
-human** operate the Paper Curator beyond the default course flow.
+human** operate the Paper Curator beyond the default flow.
 
 Everything here is **tool-agnostic**: no vendor-specific UI steps. Operator
 invocation lives in [`docs/domain-extension/guide.md`](../docs/domain-extension/guide.md).
