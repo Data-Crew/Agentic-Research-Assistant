@@ -71,7 +71,7 @@ in your shell prompt when a venv is active. You do **not** need `source activate
 uv sync                    # install deps (prod + dev groups)
 uv run pytest tests/ -q    # run tests
 uv run python tools/inspect_db.py --summary
-uv run jupyter notebook    # course notebooks
+uv run jupyter notebook    # concept notebooks under notebooks/
 ```
 
 ### Docker Compose — infrastructure + containerized services
@@ -139,7 +139,7 @@ running scripts or tests on the host, override to `localhost` or pass env vars i
 | Try API endpoints in Swagger | Docker → `http://localhost:8000/docs` | API runs in the `api` container |
 | Run unit/API tests | `uv run pytest` | Fast iteration; hits exposed ports on `localhost` |
 | Operator scripts (`tools/`) | `uv run python tools/...` | Quick edits; override DB/OS URLs to `localhost` |
-| Course notebooks | `uv run jupyter` + Docker up | Jupyter on host, data in containers |
+| Concept notebooks | `uv run jupyter` + Docker up | Jupyter on host, data in containers |
 | Ship code changes to the containerized API | `docker compose up -d --build api` | Container has its own copy of `src/` |
 | Edit Airflow DAGs | Edit `airflow/dags/` + restart | DAG folder is volume-mounted |
 | Add a Python dependency | `uv add ...` + `uv sync` + rebuild image | Host and Docker share `pyproject.toml` |
@@ -177,7 +177,7 @@ docker compose up -d --build api
 
 ### Infra only (run API manually on the host — optional)
 
-Less common in the course; useful for `--reload` during API hacking:
+Less common day to day; useful for `--reload` during API hacking:
 
 ```bash
 docker compose up -d postgres opensearch redis ollama
@@ -189,7 +189,7 @@ OLLAMA_HOST=http://localhost:11434 \
 uv run uvicorn src.main:app --reload --port 8000
 ```
 
-The default course path is **API in Docker**, **tools/tests with UV**.
+The default path is **API in Docker**, **tools/tests with UV**.
 
 ---
 

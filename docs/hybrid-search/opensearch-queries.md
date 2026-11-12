@@ -2,7 +2,15 @@
 
 Concepts (hybrid BM25 + vectors + RRF): [`concepts.md`](./concepts.md).
 
-Reference guide for exploring and querying the `arxiv-papers-chunks` index from OpenSearch Dashboards Dev Tools (`localhost:5601/app/dev_tools#/console`) or via REST.
+Reference guide for exploring and querying the `arxiv-papers-chunks` index.
+
+**How to run these:** open Dashboards Dev Tools at
+<http://localhost:5601/app/dev_tools#/console> and paste each block into the
+console — each one is a complete request (`GET`/`POST` + body). These are
+operational recipes for the index itself; do not run them from a notebook
+(notebooks demonstrate concepts, not endpoint tours). For the product-level
+contract use Swagger `POST /api/v1/hybrid-search/` instead — see
+[`example-queries.md`](./example-queries.md).
 
 ---
 
@@ -239,6 +247,67 @@ GET /arxiv-papers-chunks/_search
   },
   "size": 5,
   "_source": ["arxiv_id", "title", "chunk_text"]
+}
+```
+
+### Filter by multiple categories (`terms`)
+`term` matches one value; `terms` matches any value in the list.
+```
+GET /arxiv-papers-chunks/_search
+{
+  "query": {
+    "bool": {
+      "must": { "match": { "chunk_text": "neural" } },
+      "filter": { "terms": { "categories": ["cs.AI", "cs.LG"] } }
+    }
+  },
+  "size": 5,
+  "_source": ["arxiv_id", "title", "chunk_text"]
+}
+```
+
+### Boosting: promote one concept, demote another
+`boosting` wraps a positive query; documents matching `negative` get their
+score multiplied by `negative_boost` (0–1).
+```
+GET /arxiv-papers-chunks/_search
+{
+  "query": {
+    "boosting": {
+      "positive": { "match": { "chunk_text": "deep learning" } },
+      "negative": { "match": { "chunk_text": "survey" } },
+      "negative_boost": 0.1
+    }
+  },
+  "size": 5,
+  "_source": ["arxiv_id", "title", "chunk_text"]
+}
+```
+
+### `should` clause + combined sort
+`should` clauses add score without requiring a match; sorting by `_score`
+first keeps relevance primary and `published_date` breaks ties.
+```
+GET /arxiv-papers-chunks/_search
+{
+  "query": {
+    "bool": {
+      "must": {
+        "multi_match": {
+          "query": "transformer",
+          "fields": ["title^3", "chunk_text"],
+          "type": "best_fields"
+        }
+      },
+      "filter": {
+        "range": { "published_date": { "gte": "2024-01-01" } }
+      },
+      "should": [ { "term": { "categories": "cs.AI" } } ]
+    }
+  },
+  "sort": [ "_score", { "published_date": { "order": "desc" } } ],
+  "size": 5,
+  "_source": ["arxiv_id", "title", "published_date", "chunk_text"]
 }
 ```
 

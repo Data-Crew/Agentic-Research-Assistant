@@ -62,6 +62,30 @@ copied onto each slice: `arxiv_id`, `title`, `categories`, `domains`, …).
 Hits from hybrid search and RAG retrieval are **chunk documents**, not paper
 rows. Multiple hits can share one `arxiv_id`.
 
+### Chunking parameters
+
+Defaults come from `CHUNKING__*` in `.env` (see `.env.example`), read into
+`ChunkingSettings` and passed to `TextChunker`
+(`src/services/indexing/text_chunker.py`):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `chunk_size` | 600 | Target words per chunk |
+| `overlap_size` | 100 | Words repeated at each chunk boundary |
+| `min_chunk_size` | 100 | Sections shorter than this get merged, not dropped |
+| `section_based` | true | Prefer section boundaries over raw word windows |
+
+`chunk_paper` prefers **section-based** chunking when the paper has parsed
+`sections`: a section of 100–800 words becomes one chunk, shorter sections are
+combined with neighbors, longer ones are split on word boundaries with the
+overlap. Without sections it falls back to plain word-window chunking. Each
+chunk records `chunk_index`, `section_title`, `word_count`,
+`overlap_with_previous`/`overlap_with_next`, and a narrowed `page_start`/
+`page_end` from the section's per-block page spans (see §2b).
+
+The walk over one real paper — boundaries, overlap, and a Jina vector — is in
+[`../../notebooks/retrieval/chunking_and_embeddings.ipynb`](../../notebooks/retrieval/chunking_and_embeddings.ipynb).
+
 ---
 
 ## 2b. Citing a chunk

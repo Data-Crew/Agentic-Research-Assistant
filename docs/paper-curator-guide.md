@@ -41,7 +41,7 @@ another domain inside `operational`, not a third family. See
 | `tools/` | Operator CLIs (`extend_domain`, `inspect_db`) |
 | `docs/` | Operator docs — see [`README.md`](./README.md) for themed folders |
 | `compose.yml` | Docker Compose orchestration of all services |
-| `notebooks/` | Week-by-week course notebooks |
+| `notebooks/` | Concept notebooks (see [`../notebooks/README.md`](../notebooks/README.md)) |
 
 ## 3. Infrastructure (Docker Compose)
 
@@ -320,9 +320,9 @@ that literature — not a Swagger bug.
 
 Details (invocation + inspect examples): [`domain-extension/guide.md`](./domain-extension/guide.md).
 
-## 9. Suggested learning path in the UI
+## 9. Suggested first-run order in the UI
 
-1. `GET /health` — stack healthy?
+1. `GET /api/v1/health` — stack healthy?
 2. `POST /hybrid-search` — retrieval quality on a topic you know is indexed
 3. `POST /ask` — end-to-end RAG
 4. OpenSearch Dev Tools — inspect raw chunks
@@ -364,4 +364,4 @@ Index: [`README.md`](./README.md).
 | [`airflow-dag/concepts.md`](./airflow-dag/concepts.md) | Daily DAG explained (task-by-task) |
 | [`airflow-dag/debugging.md`](./airflow-dag/debugging.md) | DAG logs, clears, retries |
 | [`domain-extension/guide.md`](./domain-extension/guide.md) | Expand bibliography into a custom niche + DB CLI |
-| `README.md` (repo root) | Course weeks, quick start, blogs |
+| `README.md` (repo root) | Operator quickstart, service map, course archive |

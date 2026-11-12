@@ -16,7 +16,32 @@ anything that calls Jina or writes to OpenSearch.
 
 ## Current state
 
-_Last updated: 2026-11-12 by Claude. Previous updates are kept below._
+_Last updated: 2026-11-12 by Devin. Previous updates are kept below._
+
+**Operator README + concept notebooks (2026-11-12, Devin,
+`docs/operator-readme`, local commits only — not pushed).** Root `README.md`
+was rewritten as a one-screen operator quickstart: prerequisites, `make
+start`/`health`, the Compose service table (Langfuse web on host port **3001**),
+DGX described as a remote backend (not a container), the `ingest` profile, the
+Gradio launcher (`uv run python gradio_launcher.py` → `127.0.0.1:7861`,
+`docs/gradio-demo.md`), the three DAGs under `airflow/dags/`
+(`arxiv_paper_ingestion`, `family_directory_ingestion`, unscheduled
+`hello_world_week1`), Dev Tools link, Jina key location, and three read-only
+`psql` checks. `notebooks/week1`–`week7` were deleted; the tree now has three
+concept notebooks plus `notebooks/README.md`:
+`parsing/docling_toy.ipynb` (Docling → `PdfContent`, local PDF only, no
+Airflow/Postgres/Jina), `retrieval/chunking_and_embeddings.ipynb` (Postgres →
+`TextChunker` → optional gated Jina call + read-only OpenSearch check), and
+`rag/linear_vs_agentic.ipynb` (in-process cache hit/miss + compiled-graph state
+for out-of-scope / relevant / rewrite paths; calls the LLM when run). Week
+material was folded into existing docs: chunking parameters →
+`hybrid-search/concepts.md`, Dev Tools intro + `terms`/`boosting`/`should`
+shapes → `hybrid-search/opensearch-queries.md`, DAG table +
+`hello_world_week1` → `airflow-dag/concepts.md`, state/context/conditional
+edges + Telegram pointer → `agentic-rag/concepts.md`, dashboard reading →
+`agentic-rag/langfuse-setup.md`. No code, Compose, DAG, index, or embedding
+changes; no notebook was executed; no index run, Jina call, or OpenSearch
+write happened in this task.
 
 **Gradio demo merged (2026-11-12).** PR #7 (`43f4cf0`): "ARA — Semantic
 Evidence Desk", `uv run python gradio_launcher.py` → `127.0.0.1:7861`, calls
