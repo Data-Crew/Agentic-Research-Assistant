@@ -96,14 +96,15 @@ before the first run is adopted with the new file's hash over the old
 index's chunks.
 
 Hash and path are written **only after the indexer's read-back says
-`success`**. When a *new* file's index write does not fully succeed
-(`mixed_chunks`, `failed`, `failed_no_write`, or an error after the upsert),
-its row gets the sentinel `content_hash = "retry"` plus its path — the seed
+`success`**. When the index write of a row left with an *empty* hash does
+not fully succeed (`mixed_chunks`, `failed`, `failed_no_write`, or an error
+after the upsert) — a new file, or an existing row re-ingested because it had
+zero chunks — the row gets the sentinel `content_hash = "retry"` plus its path — the seed
 and adoption only touch an *empty* hash, so they leave the sentinel alone and
 the next run re-ingests the file, reported as a **retry** rather than a
 revision. Without the sentinel a partial index could be adopted or seeded as
-if the document were complete. A failed *revision* keeps its old real hash,
-which already forces the same retry; a parse error leaves no row at all and
+if the document were complete. A failed *revision* of a row that holds a real
+sha256 keeps it, which already forces the same retry; a parse error leaves no row at all and
 the next run ingests the file as new. A failed file never blocks its
 siblings, but makes the task fail at the end. PDFs over
 `pdf_parser.max_file_size_mb` (20 MB default) are skipped before parsing —

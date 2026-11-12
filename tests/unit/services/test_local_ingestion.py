@@ -682,6 +682,48 @@ async def test_empty_hash_row_with_zero_chunks_is_reingested(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_empty_hash_row_reingest_that_fails_gets_retry_sentinel(tmp_path):
+    """An existing row with an empty hash and zero chunks is re-ingested; if
+    that re-ingest leaves a partial index, the row must get the sentinel too.
+    Otherwise the next seed would find chunks and seal the incomplete index."""
+    root = tmp_path / "data" / "ingest_pdfs"
+    d = domain_dir(root, "operational", "irs-2025")
+    pdf = d / "p596.pdf"
+    pdf.write_bytes(b"%PDF-1.4 fake")
+    repo = FakeRepo([make_paper("irs:p596-2025", pdf_url=f"file://{pdf}")])  # seed would find the file
+
+    first, _, _ = await run(root, repo, index_status="mixed_chunks")  # count defaults to 0
+
+    assert first["failed"]
+    paper = repo.papers["irs:p596-2025"]
+    assert paper.content_hash == local.CONTENT_HASH_RETRY
+    assert paper.source_path == "operational/irs-2025/p596.pdf"
+
+    # next run: chunks now exist, but the sentinel keeps seed and adoption away
+    second, indexing_service, os_client = await run(root, repo, chunk_counts={"irs:p596-2025": 3})
+
+    assert second["seeded"] == 0 and second["adopted"] == []
+    assert second["retried"] == ["irs:p596-2025"]
+    assert os_client.count_calls == []
+    assert repo.papers["irs:p596-2025"].content_hash == local.file_sha256(pdf)
+    indexing_service.index_papers_batch.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_failed_revision_with_real_hash_keeps_it(tmp_path):
+    """A row that already holds a real sha256 never gets the sentinel."""
+    d = domain_dir(tmp_path, "operational", "irs-2025")
+    pdf = d / "p596.pdf"
+    pdf.write_bytes(b"%PDF-1.4 new content")
+    repo = FakeRepo([make_paper("irs:p596-2025", content_hash="a" * 64, source_path="operational/irs-2025/p596.pdf")])
+
+    report, _, _ = await run(tmp_path, repo, index_status="mixed_chunks")
+
+    assert report["failed"]
+    assert repo.papers["irs:p596-2025"].content_hash == "a" * 64
+
+
+@pytest.mark.asyncio
 async def test_adoption_index_check_failure_is_reported(tmp_path):
     d = domain_dir(tmp_path, "operational", "irs-2025")
     (d / "p596.pdf").write_bytes(b"%PDF-1.4 fake")

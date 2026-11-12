@@ -751,12 +751,13 @@ async def _ingest_family_file(
             repo.update(stored)
         report[outcome].append(doc_id)
     else:
-        # Not done. A failed revision keeps its old hash — that hash already
-        # makes the next run retry it. A failed NEW file gets the retry
-        # sentinel instead of an empty hash: the seed and adoption only touch
-        # an empty hash, so without it a partial index (mixed_chunks) could be
-        # adopted or seeded as if the document were complete. skipped_size
-        # returned earlier and never reaches this branch.
+        # Not done. A failed revision of a row that holds a real sha256 keeps
+        # it — that hash already makes the next run retry. Any row left with
+        # an EMPTY hash gets the retry sentinel: a brand-new file, and also an
+        # existing row that was re-ingested because it had zero chunks. The
+        # seed and adoption only touch an empty hash, so without the sentinel
+        # a partial index (mixed_chunks) could be seeded or adopted as if the
+        # document were complete. skipped_size returned earlier.
         report["failed"].append(
             {
                 "file": entry.rel_path,
@@ -765,12 +766,11 @@ async def _ingest_family_file(
                 "error": result.get("error"),
             }
         )
-        if is_new:
-            stored = repo.get_by_arxiv_id(doc_id)
-            if stored is not None and not getattr(stored, "content_hash", None):
-                stored.content_hash = CONTENT_HASH_RETRY
-                stored.source_path = entry.rel_path
-                repo.update(stored)
+        stored = repo.get_by_arxiv_id(doc_id)
+        if stored is not None and not getattr(stored, "content_hash", None):
+            stored.content_hash = CONTENT_HASH_RETRY
+            stored.source_path = entry.rel_path
+            repo.update(stored)
 
 
 async def run_family_directory_ingestion(
@@ -784,8 +784,9 @@ async def run_family_directory_ingestion(
 
     Per-file failures are collected in ``report["failed"]`` and never abort
     the siblings; the DAG task fails at the end when that list is non-empty.
-    A retry is safe: files whose hash was stored (success or adoption) are
-    skipped, so nothing is re-embedded.
+    A file whose stored sha256 came from a success or an adoption is skipped
+    and never re-embedded. A file marked with the retry sentinel
+    (:data:`CONTENT_HASH_RETRY`) is re-embedded on purpose until it succeeds.
     """
     deps = deps or DEFAULT_DEPS
     ingest_root = Path(ingest_root)

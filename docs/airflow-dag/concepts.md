@@ -309,9 +309,12 @@ and re-ingests the file as a retry — a chunk count cannot tell a complete
 index from a partial one. A failed *revision* keeps its old real hash,
 which already forces the same retry. A parse error happens before the
 upsert, so no row exists and the next run ingests the file as new.
-`skipped_size` stores nothing. Failures never block siblings; any failed
-file makes the task fail at the end, and a retry re-embeds nothing already
-stored.
+`skipped_size` stores nothing. The same sentinel is written for an existing
+row with an empty hash that was re-ingested (zero chunks) and failed again.
+Failures never block siblings; any failed file makes the task fail at the
+end. A file whose stored sha256 came from a success or an adoption is never
+re-embedded; a file marked with the sentinel is re-embedded on purpose until
+it succeeds.
 
 PDFs larger than `pdf_parser.max_file_size_mb` (default 20 MB) are skipped
 **before** the parser runs — reported as "salteado por tamaño", no hash

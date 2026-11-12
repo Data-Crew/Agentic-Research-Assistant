@@ -28,9 +28,10 @@ def ingest_family_directories(**context):
     bad file never discards its siblings. The task fails at the end when
     ``report["failed"]`` is non-empty so Airflow shows it. ``retries`` is 0:
     the next scheduled run is the retry, and a file that always fails must not
-    be parsed and embedded three times per run. Either way a retry is safe:
-    files whose hash was already stored (success or adoption) are skipped, so
-    nothing already done is re-embedded.
+    be parsed and embedded three times per run. Files whose stored sha256 came
+    from a success or an adoption are skipped and never re-embedded; files
+    marked with the retry sentinel are re-embedded on purpose until they
+    succeed.
     """
     ingest_root = Path(os.environ.get("FAMILY_INGEST_ROOT") or DEFAULT_INGEST_ROOT)
     report = asyncio.run(run_family_directory_ingestion(ingest_root=ingest_root))
