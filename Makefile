@@ -26,8 +26,9 @@ health: ## Check all services health
 	@echo "Checking service health..."
 	@curl -s http://localhost:8000/api/v1/health | jq . || echo "API not responding"
 	@curl -s http://localhost:9200/_cluster/health | jq . || echo "OpenSearch not responding"
-	@curl -s http://localhost:8080/api/v2/monitor/health || echo "Airflow not responding"
+	@curl -s http://localhost:8080/health | jq . || echo "Airflow not responding"
 	@curl -s http://localhost:11434/api/version | jq . || echo "Ollama not responding"
+	@curl -s http://localhost:3001/api/public/health | jq || echo "Langfuse not responding"
 
 # Development
 setup: ## Install Python dependencies
@@ -47,6 +48,5 @@ test-cov: ## Run tests with coverage
 	uv run pytest --cov=src --cov-report=html
 
 # Cleanup
-clean: ## Clean up everything
+clean: ## Remove this project's containers and volumes
 	docker compose down -v
-	docker system prune -f
