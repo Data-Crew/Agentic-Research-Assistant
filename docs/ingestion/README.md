@@ -52,7 +52,10 @@ Doc-id overrides live in `config/ingest_ids.yaml` (see
 
 `tools/ingest_local.py` remains the manual path for a one-off file anywhere on
 disk; it shares the same parsing/indexing code
-(`src/services/ingestion/local.py`).
+(`src/services/ingestion/local.py`). The two scheduled flows and the
+`docker compose run --rm ingest …` command that creates a container, runs the
+script, and deletes it are in
+[`../airflow-dag/README.md`](../airflow-dag/README.md).
 
 ## Shared index, `domains` scoping
 

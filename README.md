@@ -95,8 +95,10 @@ Three things that are **not** in that table:
   [`docs/linear-rag/example-queries.md`](docs/linear-rag/example-queries.md),
   [`docs/agentic-rag/example-queries.md`](docs/agentic-rag/example-queries.md).
   The file is the catalogue; Swagger is the runner.
-- **Airflow** — http://localhost:8080 lists the DAGs present under
-  `airflow/dags/`:
+- **Airflow** — how the two ingestion DAGs run, and how to ingest one local
+  file without waiting for Monday/Thursday:
+  [`docs/airflow-dag/README.md`](docs/airflow-dag/README.md).
+  http://localhost:8080 lists the DAGs present under `airflow/dags/`:
   - `arxiv_paper_ingestion` (`airflow/dags/arxiv_paper_ingestion.py`,
     schedule `0 6 * * 1-5`) — fetches arXiv papers, parses PDFs with Docling,
     stores them in Postgres, chunks, embeds with Jina, indexes
@@ -104,13 +106,14 @@ Three things that are **not** in that table:
   - `family_directory_ingestion`
     (`airflow/dags/family_directory_ingestion.py`, schedule `0 7 * * 1,4`) —
     walks `data/ingest_pdfs/<profile>/<domain>/` and ingests new or revised
-    local files (sha256 change detection). Details:
-    [`docs/airflow-dag/concepts.md`](docs/airflow-dag/concepts.md) §7 and
-    [`docs/ingestion/local-source.md`](docs/ingestion/local-source.md).
+    local files (sha256 change detection). To ingest one file now, see
+    [`docs/airflow-dag/README.md`](docs/airflow-dag/README.md). Change detection:
+    [`docs/airflow-dag/concepts.md`](docs/airflow-dag/concepts.md) §7. Layout and
+    CLI flags: [`docs/ingestion/local-source.md`](docs/ingestion/local-source.md).
   - `hello_world_week1` (`airflow/dags/hello_world_dag.py`, unscheduled) — a
     manual-trigger health check that prints connectivity status.
 
-  Task-level behavior of the arXiv DAG:
+  Task-level behavior:
   [`docs/airflow-dag/concepts.md`](docs/airflow-dag/concepts.md). Watching a
   run, triggering manually, and resetting the UI password:
   [`docs/airflow-dag/debugging.md`](docs/airflow-dag/debugging.md).

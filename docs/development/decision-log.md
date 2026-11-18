@@ -16,7 +16,16 @@ anything that calls Jina or writes to OpenSearch.
 
 ## Current state
 
-_Last updated: 2026-11-12 by Devin. Previous updates are kept below._
+_Last updated: 2026-11-18 by Grok. Previous updates are kept below._
+
+**Airflow operator map (2026-11-18, Grok).** Added
+`docs/airflow-dag/README.md`: the two scheduled DAGs
+(`arxiv_paper_ingestion` weekdays 06:00 UTC, `family_directory_ingestion` Mon
+& Thu 07:00 UTC) and the `docker compose run --rm ingest …` command that
+creates a container, runs `tools/ingest_local.py`, and deletes it. Linked from
+the root README, `docs/README.md`, `airflow/README.md`,
+`docs/ingestion/README.md`, `docs/ingestion/local-source.md`, and the Airflow
+concepts and debugging pages. No pipeline, index, or schedule change.
 
 **Operator README + concept notebooks (2026-11-12, Devin,
 `docs/operator-readme`, pushed to origin for audit — no PR).** Root `README.md`

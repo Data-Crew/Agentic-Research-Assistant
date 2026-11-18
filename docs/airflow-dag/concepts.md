@@ -3,6 +3,8 @@
 Explanatory guide to the **ingestion DAGs** — what each task does and how they
 feed hybrid search / RAG.
 
+The short map (both schedules, and how to ingest one local file without
+waiting) is [`README.md`](./README.md).
 **Ops & troubleshooting** (logs, clears, retries, Docker tips) live in
 [`debugging.md`](./debugging.md).  
 **How the OpenSearch index is queried** → [`concepts.md`](../hybrid-search/concepts.md).

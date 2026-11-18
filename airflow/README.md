@@ -16,6 +16,8 @@ Task wiring lives in `dags/arxiv_ingestion/` (`setup`, `fetching`, `indexing`,
 
 ## Docs
 
+- The two DAGs and how to ingest one local file without waiting for the
+  schedule: [`../docs/airflow-dag/README.md`](../docs/airflow-dag/README.md)
 - Pipeline explained task-by-task, schedules, niche playbooks, family
   directories, change detection: [`../docs/airflow-dag/concepts.md`](../docs/airflow-dag/concepts.md)
 - Logs, clears, retries, password reset: [`../docs/airflow-dag/debugging.md`](../docs/airflow-dag/debugging.md)

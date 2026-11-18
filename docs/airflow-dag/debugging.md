@@ -2,8 +2,9 @@
 
 Practical guide based on real experience operating the `arxiv_paper_ingestion` DAG.
 
-For what each task does and how the pipeline feeds OpenSearch / RAG, see
-[`concepts.md`](./concepts.md).
+For the two schedules and how to ingest one local file without waiting, see
+[`README.md`](./README.md). For what each task does and how the pipeline feeds
+OpenSearch / RAG, see [`concepts.md`](./concepts.md).
 
 ---
 

@@ -13,7 +13,10 @@ families** — `scientific` and `operational`. Pick a family before picking file
 | **CLI** (`tools/ingest_local.py`) | One-off file anywhere on disk | Same parse/upsert/index code (`src/services/ingestion/local.py`), manual `--profile`/`--domains`/`--doc-id`. A successful ingest of a file under `data/ingest_pdfs/` also stores `content_hash` + `source_path`, so the DAG does not re-embed it. |
 
 The DAG is the path for the family directories; the CLI stays usable by hand.
-Both share one OpenSearch index and the `papers` table.
+Both share one OpenSearch index and the `papers` table. Schedules for both
+Airflow flows, and the `docker compose run --rm` command that ingests one file
+without waiting for Monday or Thursday, are in
+[`../airflow-dag/README.md`](../airflow-dag/README.md).
 
 ## Family directory layout
 
