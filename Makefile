@@ -1,4 +1,4 @@
-.PHONY: help start stop restart status logs health setup format lint test test-cov clean
+.PHONY: help start stop restart status logs health setup format lint test test-cov inspect-db gradio clean
 
 # Default target
 help: ## Show this help message
@@ -46,6 +46,13 @@ test: ## Run tests
 
 test-cov: ## Run tests with coverage
 	uv run pytest --cov=src --cov-report=html
+
+inspect-db: ## Inspect papers in Postgres from the host
+	POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:rag_password@localhost:5432/rag_db \
+	uv run python tools/inspect_db.py $(ARGS)
+
+gradio: ## Launch the Gradio demo
+	uv run python gradio_launcher.py
 
 # Cleanup
 clean: ## Remove this project's containers and volumes
