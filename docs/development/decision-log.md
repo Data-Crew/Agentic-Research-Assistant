@@ -199,6 +199,23 @@ the plan at the time, not now.
 
 ### 2026-11-27
 
+**Decision-log check fixed after Devin Review on PR #9 (Claude,
+`fix/decision-log-check`).** Three flags, all confirmed:
+1. *Base changes skewed the diff.* `git diff BASE HEAD` counted what `main`
+   gained after the PR branched: a log update on `main` let a code PR pass,
+   and a code change on `main` failed a docs PR. Now `BASE...HEAD` (only the
+   PR's own changes since the merge base).
+2. *`.env.example` was not checked.* The quickstart copies it into `.env`; it
+   now requires a log update.
+3. *README-only edits failed.* `README.md` files under `airflow/`,
+   `notebooks/` and `agentic-playbooks/` no longer count as code. Playbook
+   `PROMPT.md` / `SKILL.md` / `SPEC.md` still do: they are agent instructions.
+
+Tested the workflow script on throwaway commits in a scratch clone: code
+from an old base with a later log update on `main` fails; docs from an old
+base passes; README-only passes; `.env.example` fails; a playbook `SKILL.md`
+fails; code plus log passes.
+
 **Decision log restructured (Claude, `docs/agent-handoff`).**
 - "Current state" is now a short snapshot that is rewritten each time.
 - Open items moved to "What's pending", and the rules to "Do not run".
