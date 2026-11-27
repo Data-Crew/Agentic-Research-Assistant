@@ -1,0 +1,42 @@
+# Fails a PR that changes code or runtime config without updating the
+# decision log, so every session (any agent or person) leaves it current.
+# See AGENTS.md. For a change that truly needs no log entry (typo, formatting),
+# add the label `skip-decision-log` to the PR.
+name: decision-log
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'skip-decision-log') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Require a decision-log update when code or config changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE" "$HEAD")
+          echo "Changed files:"; echo "$changed" | sed 's/^/  /'
+
+          code=$(echo "$changed" | grep -E '^(src/|airflow/|tools/|config/|notebooks/|agentic-playbooks/|compose\.yml$|Dockerfile|Makefile$|pyproject\.toml$|uv\.lock$|gradio_launcher\.py$)' || true)
+          if [ -z "$code" ]; then
+            echo "No code or config change: decision log not required."
+            exit 0
+          fi
+
+          if echo "$changed" | grep -qx 'docs/development/decision-log.md'; then
+            echo "Decision log updated."
+            exit 0
+          fi
+
+          echo "::error file=docs/development/decision-log.md::This PR changes code or config but not docs/development/decision-log.md. Rewrite 'Current state' / 'What's pending' and add a History entry (see AGENTS.md), or add the label skip-decision-log if no entry is needed."
+          echo "Code/config files changed:"; echo "$code" | sed 's/^/  /'
+          exit 1
