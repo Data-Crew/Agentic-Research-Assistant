@@ -24,8 +24,9 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           # Three dots: only what the PR itself changes since it left main, not
-          # what main gained in the meantime.
-          changed=$(git diff --name-only "$BASE...$HEAD")
+          # what main gained in the meantime. No rename detection: a file moved
+          # to README.md must still count as a deletion of the original.
+          changed=$(git diff --no-renames --name-only "$BASE...$HEAD")
           echo "Changed files:"; echo "$changed" | sed 's/^/  /'
 
           # README.md files are docs even inside these directories.
