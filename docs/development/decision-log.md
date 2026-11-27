@@ -25,8 +25,8 @@ and **Incidents** explain why the rules are what they are.
 
 ## Current state
 
-_Last rewritten: 2026-11-27 by Claude. Counts measured the same day with
-read-only queries._
+_Last rewritten: 2026-11-27 by Devin (code and checks). Counts measured
+2026-11-27 by Claude with read-only queries._
 
 **Code.** `main` holds every merged task; no feature branch or worktree is
 open. Landed so far:
@@ -43,6 +43,19 @@ open. Landed so far:
 - Later commits on `main`: Airflow operator map (`docs/airflow-dag/README.md`),
   the `make health` checks, and the `make inspect-db` / `make gradio`
   shortcuts (`ed52c6f`).
+- PR #9: this log restructured as a handoff, and `AGENTS.md`.
+- PR #10 and `fix/decision-log-renames`: fixes to the decision-log PR check.
+
+**Checks.** `.github/workflows/decision-log.yml` fails a PR to `main` that
+changes code or runtime config (`src/`, `airflow/`, `tools/`, `config/`,
+`notebooks/`, `agentic-playbooks/`, `compose.yml`, `Dockerfile`, `Makefile`,
+`pyproject.toml`, `uv.lock`, `gradio_launcher.py`, `.env.example`) without
+changing this file.
+- It compares against the merge base, without rename detection.
+- `README.md` files do not count as code; playbook `PROMPT.md` / `SKILL.md` /
+  `SPEC.md` do.
+- The label `skip-decision-log` bypasses it. Direct pushes to `main` are not
+  checked.
 
 **Services.**
 
@@ -198,6 +211,20 @@ Newest first. Entries before 2026-11-27 were moved here unchanged from the old
 the plan at the time, not now.
 
 ### 2026-11-27
+
+**Decision-log check: renames to README no longer hide code removals (Devin,
+`fix/decision-log-renames`).** Two Devin Review findings on PR #10:
+1. *Renames.* `git diff --name-only` lists only the destination of a detected
+   rename, so moving a DAG to `airflow/dags/README.md` showed only the README,
+   which is exempt, and passed without a log entry. The diff now uses
+   `--no-renames`: the old path counts as a deletion.
+2. *Snapshot.* PR #10 added History but left "Current state" without the
+   check. "Current state" now lists PR #9 and #10 and describes the check.
+   "What's pending" was still true and is unchanged.
+
+Tested the workflow script on throwaway commits in a scratch clone: a DAG
+renamed to `README.md` fails (passed before the fix); a README-only edit
+passes; a DAG renamed to `README.md` plus a log update passes.
 
 **Decision-log check fixed after Devin Review on PR #9 (Claude,
 `fix/decision-log-check`).** Three flags, all confirmed:
