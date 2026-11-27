@@ -38,7 +38,9 @@ jobs:
             exit 0
           fi
 
-          if echo "$changed" | grep -qx 'docs/development/decision-log.md'; then
+          # Added or modified only: deleting or moving the log is not an update.
+          if git diff --no-renames --name-only --diff-filter=AM "$BASE...$HEAD" \
+              -- docs/development/decision-log.md | grep -q .; then
             echo "Decision log updated."
             exit 0
           fi

@@ -222,9 +222,15 @@ the plan at the time, not now.
    check. "Current state" now lists PR #9 and #10 and describes the check.
    "What's pending" was still true and is unchanged.
 
+Devin Review on this branch then found that, with `--no-renames`, moving or
+deleting this file listed its path as changed and passed the check. The log
+now counts as updated only when it is added or modified
+(`--diff-filter=AM`).
+
 Tested the workflow script on throwaway commits in a scratch clone: a DAG
 renamed to `README.md` fails (passed before the fix); a README-only edit
-passes; a DAG renamed to `README.md` plus a log update passes.
+passes; a DAG renamed to `README.md` plus a log update passes; a DAG edit
+with the log moved or deleted fails; a DAG edit plus a log update passes.
 
 **Decision-log check fixed after Devin Review on PR #9 (Claude,
 `fix/decision-log-check`).** Three flags, all confirmed:
