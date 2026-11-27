@@ -2,14 +2,15 @@
 
 Start with [`paper-curator-guide.md`](./paper-curator-guide.md) (architecture +
 Swagger walkthrough). Agents and new sessions: read
-[`development/decision-log.md`](./development/decision-log.md) first for the
-current state and what must not be run. Specialized docs are grouped by topic:
+[`../AGENTS.md`](../AGENTS.md), then
+[`development/decision-log.md`](./development/decision-log.md) for the current
+state, what's pending and what must not be run. Specialized docs are grouped by topic:
 
 ```text
 docs/
 ├── paper-curator-guide.md          ← entry point (stays at root)
 ├── development/
-│   ├── decision-log.md             ← current state, decisions, incidents (read first)
+│   ├── decision-log.md             ← state, pending, do-not-run, history, decisions (read first)
 │   ├── uv-and-docker-compose.md    ← UV vs Docker Compose (host vs container)
 │   └── dgx-backend.md              ← generate on the DGX, or back on Ollama
 ├── hybrid-search/
