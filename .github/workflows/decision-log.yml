@@ -23,10 +23,15 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          changed=$(git diff --name-only "$BASE" "$HEAD")
+          # Three dots: only what the PR itself changes since it left main, not
+          # what main gained in the meantime.
+          changed=$(git diff --name-only "$BASE...$HEAD")
           echo "Changed files:"; echo "$changed" | sed 's/^/  /'
 
-          code=$(echo "$changed" | grep -E '^(src/|airflow/|tools/|config/|notebooks/|agentic-playbooks/|compose\.yml$|Dockerfile|Makefile$|pyproject\.toml$|uv\.lock$|gradio_launcher\.py$)' || true)
+          # README.md files are docs even inside these directories.
+          code=$(echo "$changed" \
+            | grep -E '^(src/|airflow/|tools/|config/|notebooks/|agentic-playbooks/|compose\.yml$|Dockerfile|Makefile$|pyproject\.toml$|uv\.lock$|gradio_launcher\.py$|\.env\.example$)' \
+            | grep -vE '(^|/)README\.md$' || true)
           if [ -z "$code" ]; then
             echo "No code or config change: decision log not required."
             exit 0
