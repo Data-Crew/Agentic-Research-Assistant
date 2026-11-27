@@ -52,6 +52,8 @@ changes code or runtime config (`src/`, `airflow/`, `tools/`, `config/`,
 `pyproject.toml`, `uv.lock`, `gradio_launcher.py`, `.env.example`) without
 changing this file.
 - It compares against the merge base, without rename detection.
+- Only adding or modifying this file counts as an update; moving or deleting
+  it does not.
 - `README.md` files do not count as code; playbook `PROMPT.md` / `SKILL.md` /
   `SPEC.md` do.
 - The label `skip-decision-log` bypasses it. Direct pushes to `main` are not
