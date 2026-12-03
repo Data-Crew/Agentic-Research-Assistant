@@ -237,8 +237,15 @@ The owner reported that the DGX operator changed the serving setup. Probes on
   reasoning tokens out of 61. With `max_tokens=40` the reasoning used the whole
   budget and the content was empty, so `DGX__MAX_TOKENS=8192` stays.
 
-Local `.env` (not in git) now sets `DGX__API_URL=https://dgx.skymantics.net/v1`
-and `DGX__MODEL=deepseek-v4.1-flash`; the other `DGX__*` values are unchanged.
+Model swap in local `.env` (not in git):
+- Before: `DGX__API_URL=https://coder.skymantics.net/v1`,
+  `DGX__MODEL=qwen3.8-flash-next` (vLLM). The docs still showed the older
+  `Qwen/Qwen3-Coder-Next-FP8`.
+- After: `DGX__API_URL=https://dgx.skymantics.net/v1`,
+  `DGX__MODEL=deepseek-v4.1-flash` (SGLang).
+- The other `DGX__*` values and the bearer token are unchanged.
+- `qwen3.8-flash-next` is still listed on the new endpoint but was not tested
+  there.
 The branch updates `docs/development/dgx-backend.md` (setup, examples, a 530 /
 1033 row in the error table), the `.env.example` and `src/config.py` comments,
 and the example model id in the `/ask` schema description, the
