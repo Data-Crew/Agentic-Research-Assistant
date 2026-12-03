@@ -683,7 +683,7 @@ def create_gradio_interface():
             with gr.Row():
                 model_input = gr.Textbox(
                     label="Model (optional)",
-                    placeholder="backend default — e.g. llama3.2:1b or dgx/Qwen/Qwen3-Coder-Next-FP8",
+                    placeholder="backend default — e.g. llama3.2:1b or dgx/deepseek-v4.1-flash",
                     info="Empty = the backend's configured default (OLLAMA_MODEL / DGX__MODEL). "
                     "A `dgx/`, `dgx:`, `ollama/` or `ollama:` prefix picks the backend inline "
                     "and overrides the backend control (resolved by the API).",

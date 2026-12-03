@@ -25,7 +25,7 @@ and **Incidents** explain why the rules are what they are.
 
 ## Current state
 
-_Last rewritten: 2026-11-27 by Devin (code and checks). Counts measured
+_Last rewritten: 2026-12-03 by Claude (DGX stack switch). Counts measured
 2026-11-27 by Claude with read-only queries._
 
 **Code.** `main` holds every merged task; no feature branch or worktree is
@@ -45,6 +45,8 @@ open. Landed so far:
   shortcuts (`ed52c6f`).
 - PR #9: this log restructured as a handoff, and `AGENTS.md`.
 - PR #10 and `fix/decision-log-renames`: fixes to the decision-log PR check.
+- `docs/dgx-deepseek-stack` (local, not pushed yet): DGX docs and examples
+  moved to the SGLang DeepSeek stack (INC-004).
 
 **Checks.** `.github/workflows/decision-log.yml` fails a PR to `main` that
 changes code or runtime config (`src/`, `airflow/`, `tools/`, `config/`,
@@ -64,6 +66,12 @@ changing this file.
 - The API runs in Docker (`ara-api`). It was rebuilt on 2026-11-12, and
   `/api/v1/health` reports `dgx`. Rebuild it after any code change it serves:
   `docker compose up -d --build api`.
+- DGX (optional generation backend; Ollama stays the default,
+  `LLM_BACKEND=ollama`): `DGX__API_URL=https://dgx.skymantics.net/v1`,
+  `DGX__MODEL=deepseek-v4.1-flash` (SGLang), same bearer token as before.
+  Probed directly on 2026-12-03 (`/v1/models` 200, chat 200, `json_schema`
+  output valid). The old `coder.skymantics.net` and `ollama2.skymantics.net`
+  are gone (INC-004).
 - Airflow mounts `./src` and `./airflow/dags` from the **main checkout's
   working tree**, so DAGs run whatever is checked out there. Keep that
   checkout on `main` and do feature work in a separate worktree.
@@ -211,6 +219,32 @@ the container (INC-003); unit tests run outside it.
 Newest first. Entries before 2026-11-27 were moved here unchanged from the old
 "Current state", which used to keep every update. Their "Next" lines describe
 the plan at the time, not now.
+
+### 2026-12-03
+
+**DGX moved to the SGLang DeepSeek stack (Claude, `docs/dgx-deepseek-stack`).**
+The owner reported that the DGX operator changed the serving setup. Probes on
+2026-12-03 (`curl`, read-only except one-token chat completions):
+- `https://coder.skymantics.net/v1/models` and `/chat/completions`: HTTP 530,
+  Cloudflare `error code: 1033`. `/api/v1/health` reported `dgx` unhealthy
+  with the same 530; database, OpenSearch and Ollama healthy.
+- `ollama2.skymantics.net`: no DNS record.
+- `https://dgx.skymantics.net/v1/models`: 200, serves `qwen3.8-flash-next`
+  (vLLM, 262,144 ctx) and `deepseek-v4.1-flash` (SGLang, 1,048,576 ctx).
+- Chat on `deepseek-v4.1-flash` with the existing `DGX__API_KEY`, `max_tokens=1`:
+  200. With `reasoning_effort=low` and a strict `json_schema`
+  `response_format`, `max_tokens=600`: content `{"ok": true}`, `stop`, 55
+  reasoning tokens out of 61. With `max_tokens=40` the reasoning used the whole
+  budget and the content was empty, so `DGX__MAX_TOKENS=8192` stays.
+
+Local `.env` (not in git) now sets `DGX__API_URL=https://dgx.skymantics.net/v1`
+and `DGX__MODEL=deepseek-v4.1-flash`; the other `DGX__*` values are unchanged.
+The branch updates `docs/development/dgx-backend.md` (setup, examples, a 530 /
+1033 row in the error table), the `.env.example` and `src/config.py` comments,
+and the example model id in the `/ask` schema description, the
+`backends.py` error message and the Gradio placeholder. No behaviour changed;
+the test fixtures keep `Qwen/Qwen3-Coder-Next-FP8` as a sample id with slashes.
+The API container still has to be restarted to read the new `.env`.
 
 ### 2026-11-27
 
@@ -758,6 +792,21 @@ Airflow log; the recovery script covers the remaining ones either way.
 ---
 
 ## Incidents
+
+### INC-004 — The DGX endpoint went away (found 2026-12-03)
+
+- **What happened.** The DGX operator replaced the serving stack.
+  `coder.skymantics.net` started answering Cloudflare 530 / `1033` (its tunnel
+  is gone) and `ollama2.skymantics.net` lost its DNS record. The new endpoint
+  is `dgx.skymantics.net`, serving `deepseek-v4.1-flash` on SGLang.
+- **Impact.** Requests with `llm_backend=dgx` or a `dgx/` model failed with
+  502, and `/health` reported `degraded`. Ollama, the default backend, was not
+  affected. When it started is unknown.
+- **Resolution.** `.env` points at the new URL and model (2026-12-03). The docs
+  now list the dead hosts and what 530 / `1033` means.
+- **Lesson.** The DGX is run by someone else and can move without notice.
+  When `/health` shows `dgx` unhealthy, probe `/v1/models` and ask the operator
+  for the current URL before debugging the code.
 
 ### INC-003 — The ingest_pdfs mount broke settings loading in Airflow (2026-11-12)
 

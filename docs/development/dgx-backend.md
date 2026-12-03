@@ -19,8 +19,9 @@ DGX with `llm_backend: "dgx"` (or a `dgx/` model prefix); leave them unset and n
 about the current behaviour changes.
 
 The DGX speaks the **OpenAI-compatible API** (`/v1/chat/completions` with a bearer
-token), which is how Onoma's `OpenAIAPIClient` reaches it. That covers both serving
-stacks — vLLM and the legacy Ollama-on-DGX — so only the model id differs between them.
+token), which is how Onoma's `OpenAIAPIClient` reaches it. The same client reaches any
+serving stack behind that surface (SGLang, vLLM, Ollama), so only the URL and the model id
+differ between them.
 
 ---
 
@@ -30,9 +31,9 @@ Add to `.env` (placeholders live in `.env.example`; Compose passes `.env` to eve
 service, so no `compose.yml` change is needed):
 
 ```bash
-DGX__API_URL=https://coder.skymantics.net/v1   # OpenAI-compatible base URL, ends in /v1
+DGX__API_URL=https://dgx.skymantics.net/v1     # OpenAI-compatible base URL, ends in /v1
 DGX__API_KEY=<bearer token>                    # required for generation
-DGX__MODEL=Qwen/Qwen3-Coder-Next-FP8           # model id the DGX serves
+DGX__MODEL=deepseek-v4.1-flash                 # model id the DGX serves (SGLang)
 DGX__TIMEOUT=300
 DGX__MAX_TOKENS=8192
 DGX__REASONING_EFFORT=low                      # low | medium | high; blank = model default
@@ -45,22 +46,24 @@ that `.env` is silently ignored here.
 
 The key is the raw token: no quotes, and no `Bearer ` prefix — the client adds that
 itself. It is the same bearer token that `onoma_pooler` puts under `llm.api_key` in
-`configs/llm_stacks/onoma_llm_dgx_fp8.yaml`. Keep it in `.env` (gitignored); the
+the `onoma_pooler` stack configs under `configs/llm_stacks/` (the SGLang
+DeepSeek stack and the `dgx_flash` stack share it). Keep it in `.env` (gitignored); the
 placeholder in `.env.example` stays empty.
 
 Verify the key is accepted — generation needs it even though `/v1/models` does not:
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' https://coder.skymantics.net/v1/chat/completions \
+curl -s -o /dev/null -w '%{http_code}\n' https://dgx.skymantics.net/v1/chat/completions \
   -H "Authorization: Bearer $DGX__API_KEY" -H 'Content-Type: application/json' \
-  -d '{"model": "Qwen/Qwen3-Coder-Next-FP8", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1}'
+  -d '{"model": "deepseek-v4.1-flash", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1}'
 # 200 = key good, 401 = key missing or wrong
 ```
 
 Check what the endpoint serves — `/v1/models` answers without a token:
 
 ```bash
-curl -s https://coder.skymantics.net/v1/models | jq '.data[].id'
+curl -s https://dgx.skymantics.net/v1/models | jq '.data[].id'
+# 2026-12-03: "qwen3.8-flash-next" (vLLM) and "deepseek-v4.1-flash" (SGLang)
 ```
 
 Confirm the API picked it up (the `dgx` service only appears once configured):
@@ -69,15 +72,16 @@ Confirm the API picked it up (the `dgx` service only appears once configured):
 curl -s localhost:8000/api/v1/health | jq '.services'
 ```
 
-### The legacy Ollama-on-DGX stack
+### Other models on the same endpoint
 
-Same shape, different URL and model id — still the OpenAI-compatible surface:
+`dgx.skymantics.net` serves more than one model; switching is only `DGX__MODEL` (or a
+per-request `model`, see §3). On 2026-12-03 it also served `qwen3.8-flash-next` on vLLM.
 
-```bash
-DGX__API_URL=https://ollama2.skymantics.net/v1
-DGX__MODEL=qwen3-coder-next:latest
-DGX__NUM_CTX=8192          # optional; sent as options.num_ctx, which vLLM ignores
-```
+The older endpoints `coder.skymantics.net` (Cloudflare `530`, error `1033`: tunnel gone)
+and `ollama2.skymantics.net` (no DNS record) no longer answer as of 2026-12-03.
+
+`DGX__NUM_CTX` is sent as `options.num_ctx`; only an Ollama stack reads it, so leave it
+empty for SGLang and vLLM.
 
 ---
 
@@ -90,17 +94,17 @@ DGX__NUM_CTX=8192          # optional; sent as options.num_ctx, which vLLM ignor
 | `{}` (neither field) | `LLM_BACKEND`, default `ollama` | `OLLAMA_MODEL` |
 | `{"model": "llama3.2:1b"}` | `ollama` | `llama3.2:1b` |
 | `{"llm_backend": "dgx"}` | `dgx` | `DGX__MODEL` |
-| `{"llm_backend": "dgx", "model": "Qwen/Qwen3-Coder-Next-FP8"}` | `dgx` | that model |
-| `{"model": "dgx/Qwen/Qwen3-Coder-Next-FP8"}` | `dgx` | `Qwen/Qwen3-Coder-Next-FP8` |
+| `{"llm_backend": "dgx", "model": "qwen3.8-flash-next"}` | `dgx` | that model |
+| `{"model": "dgx/deepseek-v4.1-flash"}` | `dgx` | `deepseek-v4.1-flash` |
 | `{"model": "ollama/llama3.2:1b"}` | `ollama` | `llama3.2:1b` |
 
 **Which string picks which backend.** A plain model id goes to whichever backend
 `llm_backend` (or `LLM_BACKEND`) selected — `llama3.2:1b` is an Ollama id,
-`Qwen/Qwen3-Coder-Next-FP8` is a DGX one, and neither name implies a backend on its own.
+`deepseek-v4.1-flash` is a DGX one, and neither name implies a backend on its own.
 A `dgx/…`, `dgx:…`, `ollama/…` or `ollama:…` **prefix** picks the backend inline and
 wins over `llm_backend`. Only a leading `ollama` or `dgx` followed by `/` or `:` counts
-as a prefix, so ordinary ids keep working: `llama3.2:1b` keeps its tag and
-`Qwen/Qwen3-Coder-Next-FP8` keeps its slashes.
+as a prefix, so ordinary ids keep working: `llama3.2:1b` keeps its tag and an
+`org/model` id keeps its slashes.
 
 Every response reports what actually served it:
 
@@ -115,7 +119,7 @@ curl -s localhost:8000/api/v1/ask \
 # Agentic RAG — guardrail, grade, rewrite and generate all run on this backend
 curl -s localhost:8000/api/v1/ask-agentic \
   -H 'Content-Type: application/json' \
-  -d '{"query": "What is a transformer?", "model": "dgx/Qwen/Qwen3-Coder-Next-FP8"}' \
+  -d '{"query": "What is a transformer?", "model": "dgx/deepseek-v4.1-flash"}' \
   | jq '{llm_backend, model, reasoning_steps}'
 ```
 
@@ -152,8 +156,9 @@ context, so `guardrail`, `grade_documents`, `rewrite_query` and `generate_answer
 where the request asked. Nodes never reach for a local Ollama.
 
 The guardrail and grading nodes need **structured output**. On the DGX this is coerced
-with `response_format: json_schema`, which vLLM implements through guided decoding and
-which needs none of the tool-calling server flags that function calling would. If your
+with `response_format: json_schema`, which SGLang and vLLM implement through constrained
+decoding and which needs none of the tool-calling server flags that function calling
+would (checked on `deepseek-v4.1-flash` on 2026-12-03). If your
 endpoint prefers another route:
 
 ```bash
@@ -172,6 +177,7 @@ outage:
 | `422` — "The DGX backend was requested but is not configured" | `DGX__API_URL` is empty | set it, restart the API |
 | `422` — "The DGX backend has no default model" | `DGX__MODEL` is empty and the request sent no model | set `DGX__MODEL`, or pass `model` |
 | `422` — "Conflicting backends" | the `model` prefix and `llm_backend` disagree | drop one of the two |
+| `502` — "… status 530" (body `error code: 1033`) | the Cloudflare tunnel behind the host is down or was removed | ask the DGX owner for the current URL |
 | `502` — "Cannot connect to DGX endpoint …" | host unreachable (DNS, VPN, firewall) | check the URL and your network path |
 | `502` — "… status 401: Unauthorized" | token missing or wrong | fix `DGX__API_KEY` |
 | `502` — "… timed out" | request exceeded `DGX__TIMEOUT` | raise it, or lower `DGX__MAX_TOKENS` |

@@ -15,9 +15,9 @@ class AskRequest(BaseModel):
         description=(
             "Model to use for generation. Plain ids go to the backend chosen by "
             "`llm_backend` (e.g. `llama3.2:1b` on Ollama, "
-            "`Qwen/Qwen3-Coder-Next-FP8` on the DGX). A `<backend>/` or "
+            "`deepseek-v4.1-flash` on the DGX). A `<backend>/` or "
             "`<backend>:` prefix picks the backend inline and wins over "
-            "`llm_backend`, e.g. `dgx/Qwen/Qwen3-Coder-Next-FP8` or "
+            "`llm_backend`, e.g. `dgx/deepseek-v4.1-flash` or "
             "`ollama/llama3.2:1b`. Omit to use the backend's configured default "
             "(OLLAMA_MODEL / DGX__MODEL)."
         ),
