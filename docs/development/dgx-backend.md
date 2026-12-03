@@ -145,8 +145,9 @@ Any one of these, in increasing order of permanence:
    `/health` stops reporting `dgx`, and any request asking for it is refused with a
    message naming the variable to set.
 
-Restart the API after changing `.env` (`docker compose restart api`, or re-run
-`uv run uvicorn src.main:app`).
+Recreate the API after changing `.env`: `make api`, or re-run
+`uv run uvicorn src.main:app`. `docker compose restart api` is not enough: it
+keeps the environment the container was created with.
 
 ---
 

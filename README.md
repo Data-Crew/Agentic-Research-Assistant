@@ -175,8 +175,7 @@ the API hides, not endpoint tours. Index and rules:
 - Airflow UI login and password reset:
   [`docs/airflow-dag/debugging.md`](docs/airflow-dag/debugging.md).
 - API image is stale after code changes (missing `services.dgx` in
-  `/api/v1/health`, `llm_backend` ignored):
-  `docker compose up -d --build api`.
+  `/api/v1/health`, `llm_backend` ignored): `make api`.
 
 ## Course archive
 

@@ -47,8 +47,10 @@ open. Landed so far:
 - PR #10 and `fix/decision-log-renames`: fixes to the decision-log PR check.
 - PR #12: DGX docs and examples moved to the SGLang DeepSeek stack (INC-004).
 - PR #13: `GET /api/v1/models` and the Gradio model dropdown filled from it.
-- `fix/gradio-model-picker` (local, not pushed yet): fixes for the three
-  Devin Review findings on PR #13 (INC-005).
+- `fix/gradio-model-picker` (PR open): fixes for the four Devin Review
+  findings on PR #13 and on the fix itself (INC-005).
+- `chore/make-api` (local, not pushed yet, stacked on
+  `fix/gradio-model-picker`): the `make api` shortcut.
 
 **Checks.** `.github/workflows/decision-log.yml` fails a PR to `main` that
 changes code or runtime config (`src/`, `airflow/`, `tools/`, `config/`,
@@ -66,8 +68,8 @@ changing this file.
 **Services.**
 
 - The API runs in Docker (`ara-api`). It was rebuilt on 2026-11-12, and
-  `/api/v1/health` reports `dgx`. Rebuild it after any code change it serves:
-  `docker compose up -d --build api`.
+  `/api/v1/health` reports `dgx`. Rebuild it after any code or `.env` change
+  it serves: `make api` (rebuilds, recreates, waits for `/health`, prints it).
 - DGX (optional generation backend; Ollama stays the default,
   `LLM_BACKEND=ollama`): `DGX__API_URL=https://dgx.skymantics.net/v1`,
   `DGX__MODEL=deepseek-v4.1-flash` (SGLang), same bearer token as before.
@@ -226,6 +228,16 @@ Newest first. Entries before 2026-11-27 were moved here unchanged from the old
 the plan at the time, not now.
 
 ### 2026-12-03
+
+**`make api` (Claude, `chore/make-api`, stacked on `fix/gradio-model-picker`).**
+New Makefile target for the most repeated step after a merge: `docker compose
+up -d --build --force-recreate api`, then it polls `/api/v1/health` for up to
+120 s and prints it with `jq`. `--force-recreate` because the container reads
+`.env` only when it is created. `AGENTS.md`, `README.md`, this log and the docs
+that gave the long command now say `make api`. `dgx-backend.md` said
+`docker compose restart api` after an `.env` change, which keeps the old
+environment; corrected. Not run: it rebuilds the real API, which is the
+owner's step. `make -n api` prints the expected commands.
 
 **Gradio model picker fixes (Claude, `fix/gradio-model-picker`).** Devin Review
 flagged three problems on PR #13 after it was merged. All three were confirmed
