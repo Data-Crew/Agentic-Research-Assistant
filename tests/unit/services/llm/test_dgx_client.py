@@ -2,6 +2,7 @@
 
 import json
 
+import httpx
 import pytest
 from pydantic import BaseModel
 from src.config import DGXSettings, Settings
@@ -247,3 +248,45 @@ class TestReasoningModels:
         payload = DGXClient(settings)._chat_payload(model="m", prompt="p", stream=True, temperature=0.0)
 
         assert "reasoning_effort" not in payload
+
+
+class TestListModels:
+    """``GET /v1/models`` through an in-process transport: no network."""
+
+    @staticmethod
+    def _serve(monkeypatch, handler):
+        real_client = httpx.AsyncClient
+
+        def fake_client(*args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(handler)
+            return real_client(*args, **kwargs)
+
+        monkeypatch.setattr("src.services.llm.dgx_client.httpx.AsyncClient", fake_client)
+
+    async def test_returns_the_ids_the_endpoint_lists(self, client, monkeypatch):
+        seen = {}
+
+        def handler(request):
+            seen["url"] = str(request.url)
+            seen["auth"] = request.headers.get("Authorization")
+            return httpx.Response(200, json={"data": [{"id": "deepseek-v4.1-flash"}, {"id": "qwen3.8-flash-next"}, {}]})
+
+        self._serve(monkeypatch, handler)
+
+        assert await client.list_models() == ["deepseek-v4.1-flash", "qwen3.8-flash-next"]
+        assert seen["url"] == "https://dgx.example.net/v1/models"
+        assert seen["auth"] == "Bearer token-placeholder"
+
+    async def test_an_error_status_raises_with_the_status(self, client, monkeypatch):
+        self._serve(monkeypatch, lambda request: httpx.Response(530, text="error code: 1033"))
+
+        with pytest.raises(DGXException, match="530"):
+            await client.list_models()
+
+    async def test_health_check_reports_the_listed_models(self, client, monkeypatch):
+        self._serve(monkeypatch, lambda request: httpx.Response(200, json={"data": [{"id": DGX_MODEL}]}))
+
+        health = await client.health_check()
+
+        assert health["status"] == "healthy"
+        assert health["models"] == [DGX_MODEL]

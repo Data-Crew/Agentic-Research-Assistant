@@ -76,6 +76,8 @@ curl -s localhost:8000/api/v1/health | jq '.services'
 
 `dgx.skymantics.net` serves more than one model; switching is only `DGX__MODEL` (or a
 per-request `model`, see §3). On 2026-12-03 it also served `qwen3.8-flash-next` on vLLM.
+`GET /api/v1/models` lists what each backend serves right now, and the Gradio demo
+fills its model dropdown from it (`docs/gradio-demo.md`).
 
 The older endpoints `coder.skymantics.net` (Cloudflare `530`, error `1033`: tunnel gone)
 and `ollama2.skymantics.net` (no DNS record) no longer answer as of 2026-12-03.

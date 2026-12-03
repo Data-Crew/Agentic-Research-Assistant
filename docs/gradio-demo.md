@@ -18,7 +18,8 @@ the LAN.
 What must be up:
 
 - **The API** at `http://localhost:8000` (`uv run uvicorn src.main:app`). The UI
-  calls `GET /api/v1/health` on load and `POST /api/v1/ask-agentic` per question.
+  calls `GET /api/v1/health` and `GET /api/v1/models` on load, and
+  `POST /api/v1/ask-agentic` per question.
 - **Ollama** for the default backend — or the **DGX** when `DGX__*` is
   configured on the API (see [`development/dgx-backend.md`](./development/dgx-backend.md)).
 - Retrieval still needs OpenSearch + Jina; generation needs the chosen backend.
@@ -42,11 +43,21 @@ What must be up:
   ask shows a connection error with the URL. A reachable API that refuses a
   DGX request still surfaces its 422/502 reason in the response — that is an
   HTTP answer, not the "API down" case.
-- **Model (optional)** — empty sends `model: null`, so the backend's configured
-  default applies (`OLLAMA_MODEL` / `DGX__MODEL`). Type an id to override; a
-  `dgx/`, `dgx:`, `ollama/` or `ollama:` prefix (bare `dgx`/`ollama` too,
-  any case) picks the backend inline, overrides the backend control, and the
-  UI then sends `llm_backend: null` so the API never sees a conflict.
+- **Model** — a dropdown under the backend control, filled on page load from
+  `GET /api/v1/models`, which asks Ollama (`/api/tags`) and the DGX
+  (`/v1/models`) what they serve at that moment. Switching the backend shows
+  that backend's models and resets the choice to its default.
+  - **Backend default (…)**, the first entry, sends `model: null`, so
+    `OLLAMA_MODEL` / `DGX__MODEL` applies. The configured default is also
+    marked `(default)` in the list.
+  - Any other entry sends that plain id with the selected `llm_backend`.
+  - The list is read once per page load: reload the page to see models the
+    DGX operator added or removed. When the listing fails, only the default
+    entry remains and a note under the dropdown says why.
+  - You can still type an id. A `dgx/`, `dgx:`, `ollama/` or `ollama:` prefix
+    (bare `dgx`/`ollama` too, any case) picks the backend inline, overrides the
+    backend control, and the UI then sends `llm_backend: null` so the API never
+    sees a conflict.
 - **Search & generation options** (collapsed) — `top_k` (chunks retrieved,
   1–10), hybrid search toggle (BM25 + vector; off = keyword-only), and an
   optional arXiv `categories` filter, empty by default.

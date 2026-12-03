@@ -47,6 +47,9 @@ open. Landed so far:
 - PR #10 and `fix/decision-log-renames`: fixes to the decision-log PR check.
 - `docs/dgx-deepseek-stack` (local, not pushed yet): DGX docs and examples
   moved to the SGLang DeepSeek stack (INC-004).
+- `feat/gradio-model-selector` (local, not pushed yet, stacked on
+  `docs/dgx-deepseek-stack`): `GET /api/v1/models` and the Gradio model
+  dropdown filled from it.
 
 **Checks.** `.github/workflows/decision-log.yml` fails a PR to `main` that
 changes code or runtime config (`src/`, `airflow/`, `tools/`, `config/`,
@@ -113,7 +116,8 @@ Every paper with text has chunks: 542 − 24 = 518.
 **Ways to query.**
 
 - API: `/api/v1/hybrid-search`, `/ask`, `/stream`, `/ask-agentic`. Try them in
-  Swagger at `:8000/docs`.
+  Swagger at `:8000/docs`. `/api/v1/models` lists the models each backend
+  serves (on `feat/gradio-model-selector`).
 - Gradio: `make gradio` (or `uv run python gradio_launcher.py`) →
   `127.0.0.1:7861`.
 - Postgres from the host: `make inspect-db ARGS=…` (`tools/inspect_db.py`).
@@ -128,7 +132,9 @@ Open items, highest value first. Remove an item when it is done, and record
 the outcome in History.
 
 1. **Telegram bot and the cache key.** Do this **before changing the default
-   backend or model**.
+   backend or model**. The owner will probably deprecate the bot (2026-12-03):
+   a chat bot is too small a surface for the agentic assistant over several
+   corpora. Removing it also closes this item.
    - `src/services/telegram/bot.py` bypasses the LLM registry and always
      generates with `ollama/llama3.2:1b`.
    - Its `AskRequest` carries no `llm_backend` or `model`, so its answers are
@@ -221,6 +227,25 @@ Newest first. Entries before 2026-11-27 were moved here unchanged from the old
 the plan at the time, not now.
 
 ### 2026-12-03
+
+**Gradio model dropdown filled from the backends (Claude,
+`feat/gradio-model-selector`, stacked on `docs/dgx-deepseek-stack`).** The DGX
+now serves two models (`deepseek-v4.1-flash`, `qwen3.8-flash-next`), and the
+owner asked for a picker that follows the endpoint instead of a fixed list.
+- New `GET /api/v1/models` (`src/routers/models.py`): default backend, then
+  per configured backend its default model, the ids it lists right now
+  (Ollama `/api/tags`, DGX `/v1/models`) and an `error` when listing fails.
+  The DGX entry only appears when `DGX__API_URL` is set.
+- `DGXClient.list_models()`; `health_check()` now uses it.
+- Gradio: the free-text "Model (optional)" field became a dropdown under the
+  backend control, outside the collapsed options. First entry "Backend
+  default (…)" sends `model: null`. Switching backends (`.input`, so examples
+  keep their model) shows that backend's list. Typed ids and `dgx/` prefixes
+  still work. The list is read once per page load.
+- Tests: 10 new (3 router, 3 DGX client with `httpx.MockTransport`, 4
+  `model_choices`); `uv run pytest`: 498 passed. `create_gradio_interface()`
+  builds. Not tried against the running API or in a browser: needs the API
+  rebuilt from this branch.
 
 **DGX moved to the SGLang DeepSeek stack (Claude, `docs/dgx-deepseek-stack`).**
 The owner reported that the DGX operator changed the serving setup. Probes on
