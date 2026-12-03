@@ -1,5 +1,6 @@
 """GET /api/v1/models: backends and the models each one lists. Services mocked."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -83,3 +84,21 @@ def test_a_failing_backend_still_appears_with_its_error(call):
     assert backends["ollama"]["models"] == [] and "Ollama down" in backends["ollama"]["error"]
     assert backends["dgx"]["models"] == [] and "530" in backends["dgx"]["error"]
     assert backends["dgx"]["default_model"] == "deepseek-v4.1-flash"
+
+
+def test_a_stalled_backend_does_not_hide_the_others(call, monkeypatch):
+    monkeypatch.setattr("src.routers.models.LIST_TIMEOUT_SECONDS", 0.05)
+
+    async def stall():
+        await asyncio.sleep(5)
+
+    dgx = MagicMock()
+    dgx.list_models = stall
+
+    response = call(_settings("https://dgx.example.net/v1"), ollama_models=[{"name": "llama3.2:1b"}], dgx_client=dgx)
+
+    assert response.status_code == 200
+    backends = {b["backend"]: b for b in response.json()["backends"]}
+    assert backends["ollama"]["models"] == ["llama3.2:1b"]
+    assert backends["dgx"]["models"] == []
+    assert "did not list its models within" in backends["dgx"]["error"]

@@ -25,7 +25,7 @@ and **Incidents** explain why the rules are what they are.
 
 ## Current state
 
-_Last rewritten: 2026-12-03 by Claude (DGX stack switch). Counts measured
+_Last rewritten: 2026-12-03 by Claude (Gradio model picker fixes). Counts measured
 2026-11-27 by Claude with read-only queries._
 
 **Code.** `main` holds every merged task; no feature branch or worktree is
@@ -45,11 +45,10 @@ open. Landed so far:
   shortcuts (`ed52c6f`).
 - PR #9: this log restructured as a handoff, and `AGENTS.md`.
 - PR #10 and `fix/decision-log-renames`: fixes to the decision-log PR check.
-- `docs/dgx-deepseek-stack` (local, not pushed yet): DGX docs and examples
-  moved to the SGLang DeepSeek stack (INC-004).
-- `feat/gradio-model-selector` (local, not pushed yet, stacked on
-  `docs/dgx-deepseek-stack`): `GET /api/v1/models` and the Gradio model
-  dropdown filled from it.
+- PR #12: DGX docs and examples moved to the SGLang DeepSeek stack (INC-004).
+- PR #13: `GET /api/v1/models` and the Gradio model dropdown filled from it.
+- `fix/gradio-model-picker` (local, not pushed yet): fixes for the three
+  Devin Review findings on PR #13 (INC-005).
 
 **Checks.** `.github/workflows/decision-log.yml` fails a PR to `main` that
 changes code or runtime config (`src/`, `airflow/`, `tools/`, `config/`,
@@ -117,7 +116,7 @@ Every paper with text has chunks: 542 − 24 = 518.
 
 - API: `/api/v1/hybrid-search`, `/ask`, `/stream`, `/ask-agentic`. Try them in
   Swagger at `:8000/docs`. `/api/v1/models` lists the models each backend
-  serves (on `feat/gradio-model-selector`).
+  serves.
 - Gradio: `make gradio` (or `uv run python gradio_launcher.py`) →
   `127.0.0.1:7861`.
 - Postgres from the host: `make inspect-db ARGS=…` (`tools/inspect_db.py`).
@@ -227,6 +226,29 @@ Newest first. Entries before 2026-11-27 were moved here unchanged from the old
 the plan at the time, not now.
 
 ### 2026-12-03
+
+**Gradio model picker fixes (Claude, `fix/gradio-model-picker`).** Devin Review
+flagged three problems on PR #13 after it was merged. All three were confirmed
+by reading the installed Gradio 5.45.0 and the clients:
+1. *Labels sent as model ids.* The single-select dropdown's blur handler does
+   `value = input_text` when `allow_custom_value` is on, and `input_text` is
+   the visible label. Focusing and leaving "Backend default (…)" sent that
+   label; picking "deepseek-v4.1-flash (default)" sent the suffix too.
+   Choices are now plain ids, and the default is pre-selected and named in
+   the note.
+2. *Examples erased the list.* `gr.Examples.load_example` returns
+   `update(value=…, **component_props)` with the build-time props, so a click
+   restored the empty model list and offered `dgx` again when it is not
+   configured. A `load_input_event.then(on_example_loaded)` puts both lists
+   back and keeps the example's values.
+3. *One stalled backend hid all models.* The router listed the backends one
+   after the other with the clients' 300 s generation timeouts, and Gradio
+   gives up after 15 s. Each backend is now listed in parallel, with
+   `asyncio.wait_for` and 5 s (`LIST_TIMEOUT_SECONDS`), and a timeout becomes
+   that backend's `error`.
+
+Tests: `uv run pytest`: 501 passed. `create_gradio_interface()` builds. The
+blur behaviour was read in the frontend bundle, not tried in a browser.
 
 **Gradio model dropdown filled from the backends (Claude,
 `feat/gradio-model-selector`, stacked on `docs/dgx-deepseek-stack`).** The DGX
@@ -824,6 +846,20 @@ Airflow log; the recovery script covers the remaining ones either way.
 ---
 
 ## Incidents
+
+### INC-005 — The Gradio model picker sent labels as model ids (2026-12-03)
+
+- **What happened.** PR #13 gave the model dropdown `(label, value)` choices
+  with `allow_custom_value=True`. On blur, Gradio writes the visible label
+  back as the value, so the picker could send "Backend default (…)" or
+  "<id> (default)" as the model. Two more defects came with it: examples reset
+  the listed models, and a stalled backend emptied the whole list.
+- **Impact.** Merged to `main` in PR #13. Found by Devin Review the same day.
+  Only Gradio was affected, and only after an API rebuild.
+- **Resolution.** `fix/gradio-model-picker` (see History, 2026-12-03).
+- **Lesson.** The unit tests covered the pure helpers, not the component's
+  frontend. For a Gradio component with custom values, check what the
+  frontend sends back, or try it in a browser before merging.
 
 ### INC-004 — The DGX endpoint went away (found 2026-12-03)
 
