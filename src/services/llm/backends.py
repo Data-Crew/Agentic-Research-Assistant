@@ -100,8 +100,8 @@ def default_model_for(backend: LLMBackend, settings: Settings) -> str:
     if not settings.dgx.model.strip():
         raise LLMBackendNotConfiguredError(
             "The DGX backend has no default model. Set DGX__MODEL in the environment "
-            "(e.g. DGX__MODEL=Qwen/Qwen3-Coder-Next-FP8) or pass an explicit "
-            'model, e.g. {"model": "dgx/Qwen/Qwen3-Coder-Next-FP8"}.'
+            "(e.g. DGX__MODEL=deepseek-v4.1-flash) or pass an explicit "
+            'model, e.g. {"model": "dgx/deepseek-v4.1-flash"}.'
         )
     return settings.dgx.model.strip()
 

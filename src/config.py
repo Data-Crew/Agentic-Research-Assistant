@@ -180,8 +180,8 @@ class DGXSettings(BaseConfigSettings):
     """Connection to the DGX inference node (OpenAI-compatible API).
 
     The DGX exposes an OpenAI-compatible surface at an ``/v1`` base URL and
-    authenticates with a bearer token, so both the vLLM stack and the legacy
-    Ollama-on-DGX stack are reached the same way -- only ``model`` changes.
+    authenticates with a bearer token, so every serving stack behind it (SGLang,
+    vLLM, Ollama) is reached the same way -- only ``api_url`` and ``model`` change.
 
     Leaving ``api_url`` empty disables the backend: the app then behaves exactly
     as before and serves every request from the local Ollama host.
@@ -195,11 +195,11 @@ class DGXSettings(BaseConfigSettings):
         case_sensitive=False,
     )
 
-    # OpenAI-compatible base URL, e.g. https://coder.skymantics.net/v1
+    # OpenAI-compatible base URL, e.g. https://dgx.skymantics.net/v1
     api_url: str = ""
     # Bearer token for the endpoint (leave empty if the endpoint is open)
     api_key: str = ""
-    # Model id served by the DGX, e.g. Qwen/Qwen3-Coder-Next-FP8
+    # Model id served by the DGX, e.g. deepseek-v4.1-flash
     model: str = ""
     timeout: int = 300
     # Reasoning models spend this budget on reasoning before writing any text.
@@ -207,11 +207,11 @@ class DGXSettings(BaseConfigSettings):
     # Sent as reasoning_effort. Long reasoning is slow enough to hit a proxy
     # timeout, so keep it low; leave blank to use the model's own default.
     reasoning_effort: Optional[Literal["low", "medium", "high"]] = "low"
-    # Context window, sent as options.num_ctx. Ollama-on-DGX honours it; vLLM
-    # ignores it. Leave unset to use whatever the endpoint defaults to.
+    # Context window, sent as options.num_ctx. An Ollama stack honours it;
+    # SGLang and vLLM ignore it. Leave unset to use whatever the endpoint defaults to.
     num_ctx: Optional[int] = None
-    # How ChatOpenAI should coerce structured output. vLLM implements
-    # json_schema via guided decoding, which needs no tool-call server flags.
+    # How ChatOpenAI should coerce structured output. SGLang and vLLM
+    # implement json_schema via constrained decoding, which needs no tool-call server flags.
     structured_output_method: Literal["json_schema", "json_mode", "function_calling"] = "json_schema"
 
     @property
