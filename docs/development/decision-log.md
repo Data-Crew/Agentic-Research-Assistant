@@ -242,7 +242,14 @@ that `curl -sf … | jq .` exited 0 when the API never answered (`jq` accepts
 empty input); the final check now stores the response and fails with the logs
 hint when `curl` fails. Checked with that line against a closed port (exit 2,
 message printed) and a local `http.server` serving `{"status":"ok"}` (JSON
-printed, exit 0).
+printed, exit 0). A second finding: the wait counted sleeps only, and a
+`/health` request stuck on a stalled DGX probe (300 s default timeout) could
+hold it well past 120 s. One deadline (`API_WAIT`, default 120 s) now covers
+the whole wait; each `curl` gets `--max-time` set to the seconds left.
+Checked with `make api` against port 18999, the `docker compose` line
+removed: closed port and a server that accepts but never answers both fail
+after 5 s with `API_WAIT=5`; a server that starts after 3 s prints its JSON
+after 4 s.
 
 **Gradio model picker fixes (Claude, `fix/gradio-model-picker`).** Devin Review
 flagged three problems on PR #13 after it was merged. All three were confirmed
