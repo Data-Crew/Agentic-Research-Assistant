@@ -28,7 +28,7 @@ api: ## Rebuild and recreate the API after a code or .env change, then show its 
 	docker compose up -d --build --force-recreate api
 	@echo "Waiting for the API (up to 120 s)..."
 	@for i in $$(seq 60); do curl -sf http://localhost:8000/api/v1/health >/dev/null && break; sleep 2; done
-	@curl -sf http://localhost:8000/api/v1/health | jq . || { echo "API not responding: docker compose logs api --tail=50"; exit 1; }
+	@response=$$(curl -sf http://localhost:8000/api/v1/health) && printf '%s\n' "$$response" | jq . || { echo "API not responding: docker compose logs api --tail=50"; exit 1; }
 
 # Health checks
 health: ## Check all services health

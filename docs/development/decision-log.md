@@ -237,7 +237,12 @@ up -d --build --force-recreate api`, then it polls `/api/v1/health` for up to
 that gave the long command now say `make api`. `dgx-backend.md` said
 `docker compose restart api` after an `.env` change, which keeps the old
 environment; corrected. Not run: it rebuilds the real API, which is the
-owner's step. `make -n api` prints the expected commands.
+owner's step. `make -n api` prints the expected commands. Devin Review found
+that `curl -sf … | jq .` exited 0 when the API never answered (`jq` accepts
+empty input); the final check now stores the response and fails with the logs
+hint when `curl` fails. Checked with that line against a closed port (exit 2,
+message printed) and a local `http.server` serving `{"status":"ok"}` (JSON
+printed, exit 0).
 
 **Gradio model picker fixes (Claude, `fix/gradio-model-picker`).** Devin Review
 flagged three problems on PR #13 after it was merged. All three were confirmed
