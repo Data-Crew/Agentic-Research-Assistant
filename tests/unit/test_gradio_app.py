@@ -5,7 +5,15 @@ launch, no HTTP, no API calls.
 """
 
 import pytest
-from src.gradio_app import build_ask_payload, format_citations_html, model_choices, on_example_loaded
+from src.config import DGXSettings, Settings
+from src.gradio_app import (
+    build_ask_payload,
+    format_citations_html,
+    model_choices,
+    on_example_loaded,
+    qualify_model_id,
+)
+from src.services.llm.backends import resolve_llm_target
 
 # ---------------------------------------------------------------------------
 # build_ask_payload
@@ -300,3 +308,48 @@ def test_example_cannot_reenable_an_unconfigured_backend():
     assert backend_update == {"__type__": "update", "choices": ["ollama"], "value": "ollama"}
     assert model_update["choices"] == ["llama3.2:1b", "llama3.2:3b"]
     assert model_update["value"] == ""
+
+
+# ---------------------------------------------------------------------------
+# Ids that look like a backend prefix
+# ---------------------------------------------------------------------------
+
+ROUTING_SETTINGS = Settings(
+    ollama_model="dgx:latest",
+    llm_backend="ollama",
+    dgx=DGXSettings(api_url="https://dgx.example.net/v1", api_key="", model="ollama/foo"),
+)
+
+
+@pytest.mark.parametrize(
+    "model_id, backend, expected",
+    [
+        ("deepseek-v4.1-flash", "dgx", "deepseek-v4.1-flash"),
+        ("llama3.2:1b", "ollama", "llama3.2:1b"),
+        ("ollama/foo", "dgx", "dgx/ollama/foo"),
+        ("dgx:latest", "ollama", "ollama/dgx:latest"),
+        ("dgx", "ollama", "ollama/dgx"),
+    ],
+)
+def test_qualify_model_id(model_id, backend, expected):
+    assert qualify_model_id(model_id, backend) == expected
+
+
+@pytest.mark.parametrize(
+    "backend, models, default, expected_model",
+    [
+        ("dgx", ["ollama/foo", "deepseek-v4.1-flash"], "ollama/foo", "ollama/foo"),
+        ("ollama", ["dgx:latest", "llama3.2:1b"], "dgx:latest", "dgx:latest"),
+    ],
+)
+def test_prefixed_looking_ids_reach_their_own_backend(backend, models, default, expected_model):
+    """Every listed id, default included, resolves to the backend it was listed under."""
+    payload = {"backends": [{"backend": backend, "default_model": default, "models": models, "error": None}]}
+    choices, value, _ = model_choices(payload, backend)
+
+    for choice in choices + [value]:
+        body = build_ask_payload("q", 3, True, backend, choice, None, None, None)
+        target = resolve_llm_target(ROUTING_SETTINGS, model=body["model"], llm_backend=body["llm_backend"])
+        assert target.backend.value == backend
+    body = build_ask_payload("q", 3, True, backend, value, None, None, None)
+    assert resolve_llm_target(ROUTING_SETTINGS, model=body["model"], llm_backend=body["llm_backend"]).model == (expected_model)

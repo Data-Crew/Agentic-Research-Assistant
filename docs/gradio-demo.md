@@ -51,6 +51,9 @@ What must be up:
     `DGX__MODEL`) is pre-selected and named in the note under the dropdown.
     Switching the backend shows that backend's models and selects its default.
   - Empty sends `model: null`, which also means the backend default.
+  - An id that the API would read as a backend prefix (`dgx`, `dgx:latest`,
+    `ollama/foo`, …) is listed with its own backend in front, e.g.
+    `ollama/dgx:latest`, so it still reaches the backend that listed it.
   - The list is read once per page load: reload the page to see models the
     DGX operator added or removed. When the listing fails, the list holds only
     the default (if one is configured) and the note says why.

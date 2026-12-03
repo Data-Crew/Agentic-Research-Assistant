@@ -247,7 +247,18 @@ by reading the installed Gradio 5.45.0 and the clients:
    `asyncio.wait_for` and 5 s (`LIST_TIMEOUT_SECONDS`), and a timeout becomes
    that backend's `error`.
 
-Tests: `uv run pytest`: 501 passed. `create_gradio_interface()` builds. The
+A second Devin Review pass on the fix PR found a fourth problem, confirmed in
+`split_model_prefix`:
+4. *Prefix-like ids misrouted.* Once the picker sent the default explicitly,
+   an id such as `dgx:latest` on Ollama, `ollama/foo` as `DGX__MODEL`, or a
+   bare `dgx` was read by the API as a backend prefix and routed to the other
+   backend. Before PR #13 the default was sent as `model: null` and never
+   parsed. `qualify_model_id` now puts the listing backend in front of such
+   ids (`ollama/dgx:latest`); the API strips only the first prefix. This
+   applies to every listed id, not only the default.
+
+Tests: `uv run pytest`: 508 passed, including a check that every listed id
+resolves through `resolve_llm_target` to the backend that listed it. `create_gradio_interface()` builds. The
 blur behaviour was read in the frontend bundle, not tried in a browser.
 
 **Gradio model dropdown filled from the backends (Claude,
@@ -856,7 +867,9 @@ Airflow log; the recovery script covers the remaining ones either way.
   the listed models, and a stalled backend emptied the whole list.
 - **Impact.** Merged to `main` in PR #13. Found by Devin Review the same day.
   Only Gradio was affected, and only after an API rebuild.
-- **Resolution.** `fix/gradio-model-picker` (see History, 2026-12-03).
+- **Resolution.** `fix/gradio-model-picker` (see History, 2026-12-03). The
+  fix's own review found a fourth defect, prefix-like ids routed to the wrong
+  backend, fixed in the same branch.
 - **Lesson.** The unit tests covered the pure helpers, not the component's
   frontend. For a Gradio component with custom values, check what the
   frontend sends back, or try it in a browser before merging.

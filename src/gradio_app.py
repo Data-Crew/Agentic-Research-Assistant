@@ -275,15 +275,31 @@ def format_answer_markdown(data: Dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def qualify_model_id(model_id: str, backend: Optional[str]) -> str:
+    """Return ``model_id`` as a value that the API resolves to ``backend``.
+
+    The API reads a leading ``ollama`` or ``dgx`` followed by ``/``, ``:`` or
+    nothing as a backend prefix (``split_model_prefix``). A listed id of that
+    shape, such as ``dgx:latest`` on Ollama, would be routed to the other
+    backend, so it gets its own backend in front: ``ollama/dgx:latest``. The
+    API strips only the first prefix. Other ids are returned unchanged.
+    """
+    prefix_backend, _ = split_model_prefix(model_id)
+    if prefix_backend is None or not backend:
+        return model_id
+    return f"{backend}/{model_id}"
+
+
 def model_choices(models: Optional[Dict[str, Any]], backend: Optional[str]) -> Tuple[List[str], str, str]:
     """Dropdown choices, initial value and note for ``backend``.
 
-    Choices are plain model ids, never ``(label, value)`` pairs: with
+    Choices are model ids, never ``(label, value)`` pairs: with
     ``allow_custom_value`` the Gradio dropdown writes its visible text back as
     the value when it loses focus, so a label that differs from its value
     would be sent as the model id. The backend default is pre-selected and
     named in the note instead of in a label. Sending it explicitly resolves to
-    the same backend and model as sending no ``model``.
+    the same backend and model as sending no ``model``. An id that looks like
+    a backend prefix is qualified with ``backend`` (:func:`qualify_model_id`).
 
     :param models: ``GET /models`` response, or ``None`` when it failed
     :param backend: Selected backend (``ollama`` / ``dgx``)
@@ -298,12 +314,13 @@ def model_choices(models: Optional[Dict[str, Any]], backend: Optional[str]) -> T
     if entry is None:
         return [], "", "Model list unavailable — type a model id, or leave it empty for the backend default."
 
-    default_model = (entry.get("default_model") or "").strip()
-    choices = [m for m in entry.get("models") or [] if m]
+    raw_default = (entry.get("default_model") or "").strip()
+    default_model = qualify_model_id(raw_default, backend) if raw_default else ""
+    choices = [qualify_model_id(m, backend) for m in entry.get("models") or [] if m]
     if default_model and default_model not in choices:
         choices.insert(0, default_model)
 
-    default_note = f"Default: `{default_model}`." if default_model else "No default model configured."
+    default_note = f"Default: `{raw_default}`." if raw_default else "No default model configured."
     error = (entry.get("error") or "").strip()
     if error:
         return choices, default_model, f"{default_note} Could not list `{backend}` models: {error}"
