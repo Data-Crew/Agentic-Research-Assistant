@@ -1,4 +1,4 @@
-.PHONY: help start stop restart status logs health setup format lint test test-cov inspect-db gradio clean
+.PHONY: help start stop restart status logs api health setup format lint test test-cov inspect-db gradio clean
 
 # Default target
 help: ## Show this help message
@@ -20,6 +20,21 @@ status: ## Show service status
 
 logs: ## Show service logs
 	docker compose logs -f
+
+# The image holds its own copy of src/ and .env is read when the container is
+# created, so both a code change and a .env change need a new container.
+# --force-recreate replaces it even when Compose sees no change.
+# The health wait, curl calls included, is bounded by API_WAIT seconds.
+API_WAIT ?= 120
+api: ## Rebuild and recreate the API after a code or .env change, then show its health
+	docker compose up -d --build --force-recreate api
+	@echo "Waiting for the API (up to $(API_WAIT) s)..."
+	@deadline=$$(( $$(date +%s) + $(API_WAIT) )); ok=; \
+	while left=$$(( deadline - $$(date +%s) )); [ $$left -gt 0 ]; do \
+		response=$$(curl -sf --max-time $$left http://localhost:8000/api/v1/health) && { ok=1; break; }; \
+		left=$$(( deadline - $$(date +%s) )); [ $$left -gt 0 ] && sleep $$(( left < 2 ? left : 2 )); \
+	done; \
+	[ -n "$$ok" ] && printf '%s\n' "$$response" | jq . || { echo "API not responding: docker compose logs api --tail=50"; exit 1; }
 
 # Health checks
 health: ## Check all services health

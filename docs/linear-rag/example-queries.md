@@ -224,7 +224,7 @@ Swagger so the schema example includes `domains`.
 use **`POST /api/v1/ask-agentic`** and check `reasoning_steps` + `trace_id`.
 
 **If you get HTTP 500** on `/ask`: rebuild/restart `ara-api` so Langfuse v3 tracing
-fixes are loaded (`docker compose up -d --build api`).
+fixes are loaded (`make api`).
 
 ---
 

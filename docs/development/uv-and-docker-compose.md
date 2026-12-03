@@ -140,7 +140,7 @@ running scripts or tests on the host, override to `localhost` or pass env vars i
 | Run unit/API tests | `uv run pytest` | Fast iteration; hits exposed ports on `localhost` |
 | Operator scripts (`tools/`) | `uv run python tools/...` | Quick edits; override DB/OS URLs to `localhost` |
 | Concept notebooks | `uv run jupyter` + Docker up | Jupyter on host, data in containers |
-| Ship code changes to the containerized API | `docker compose up -d --build api` | Container has its own copy of `src/` |
+| Ship code or `.env` changes to the containerized API | `make api` | Container has its own copy of `src/`; `.env` is read on create |
 | Edit Airflow DAGs | Edit `airflow/dags/` + restart | DAG folder is volume-mounted |
 | Add a Python dependency | `uv add ...` + `uv sync` + rebuild image | Host and Docker share `pyproject.toml` |
 
@@ -171,8 +171,8 @@ docker compose ps
 # Tests and scripts on the host
 uv run pytest tests/ -q --ignore=tests/integration
 
-# You changed src/ and want the containerized API to pick it up
-docker compose up -d --build api
+# You changed src/ or .env and want the containerized API to pick it up
+make api   # docker compose up -d --build --force-recreate api, then prints /health
 ```
 
 ### Infra only (run API manually on the host — optional)
@@ -280,7 +280,7 @@ docker compose up -d api
 | `redis:6379` name resolution from pytest / `uv run` | `.env` uses Docker hostname on the host | `REDIS__HOST=localhost` or rely on test mocks |
 | Langfuse traces empty from containerized API | API using `localhost:3001` inside Docker | Compose sets `LANGFUSE__HOST=http://langfuse-web:3000` |
 | `tools/` cannot connect to Postgres | URL contains `@postgres:` from host | Use `@localhost:5432` in the command |
-| API changes not visible | Stale container image | `docker compose up -d --build api` |
+| API changes not visible | Stale container image | `make api` |
 | Airflow missing new playbooks | Scheduler cache / stale mount | `docker compose restart airflow` |
 | Prompt shows `(agentic-research-assistant)` | Project name in `pyproject.toml` | Normal; `uv run` works without manual activate |
 

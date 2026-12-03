@@ -113,7 +113,7 @@ for `uv run`. When the API runs in Docker, `compose.yml` overrides both to
 ## 5. Restart the API
 
 ```bash
-docker compose up -d --build api
+make api
 docker compose logs api --tail=20 | grep -i langfuse
 ```
 
@@ -210,7 +210,7 @@ Full four-step pipeline (hybrid → ask → agentic → feedback):
 [ ] Sign in UI (admin@example.com / admin123 or your Sign up user)
 [ ] API keys created in project Agentic RAG
 [ ] LANGFUSE__PUBLIC_KEY + LANGFUSE__SECRET_KEY in .env
-[ ] docker compose up -d --build api
+[ ] make api
 [ ] API logs: Langfuse initialized (langfuse-web:3000 in Docker)
 [ ] POST /ask-agentic → trace_id non-null
 [ ] Trace visible in Langfuse UI

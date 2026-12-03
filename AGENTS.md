@@ -39,8 +39,9 @@ Documentation index: [`docs/README.md`](docs/README.md). Operator quickstart:
 - **Checks:** `uv run pytest` (unit tests, services mocked) and
   `uv run ruff check` / `uv run ruff format --check`.
 - **In your delivery,** list every command you ran besides tests.
-- **After a change to code the API serves,** the owner rebuilds the API with
-  `docker compose up -d --build api`.
+- **After a change to code the API serves, or to `.env`,** the owner rebuilds
+  the API with `make api` (`docker compose up -d --build --force-recreate api`,
+  then waits for `/api/v1/health` and prints it).
 
 ## When you finish
 
