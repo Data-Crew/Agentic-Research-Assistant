@@ -25,6 +25,8 @@ ASK_TIMEOUT = httpx.Timeout(600.0, connect=10.0)
 HEALTH_TIMEOUT = httpx.Timeout(5.0, connect=3.0)
 MODELS_TIMEOUT = httpx.Timeout(15.0, connect=3.0)
 
+ALL_BACKENDS = ["ollama", "dgx"]
+
 #: Domain tags offered as checkboxes. Doc-level tags (e.g. ``irs:p596-2025``)
 #: and any other tag can still be typed into the extra-tags field.
 KNOWN_DOMAINS = [
@@ -273,38 +275,56 @@ def format_answer_markdown(data: Dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def model_choices(models: Optional[Dict[str, Any]], backend: Optional[str]) -> Tuple[List[Tuple[str, str]], str]:
-    """Dropdown choices for ``backend`` from a ``GET /models`` payload.
+def qualify_model_id(model_id: str, backend: Optional[str]) -> str:
+    """Return ``model_id`` as a value that the API resolves to ``backend``.
 
-    The first choice is always the backend default, with value ``""`` so the
-    request carries no ``model`` and the API applies ``OLLAMA_MODEL`` /
-    ``DGX__MODEL``. The other values are plain model ids: the backend control
-    already sends ``llm_backend``, so they need no ``dgx/`` prefix.
+    The API reads a leading ``ollama`` or ``dgx`` followed by ``/``, ``:`` or
+    nothing as a backend prefix (``split_model_prefix``). A listed id of that
+    shape, such as ``dgx:latest`` on Ollama, would be routed to the other
+    backend, so it gets its own backend in front: ``ollama/dgx:latest``. The
+    API strips only the first prefix. Other ids are returned unchanged.
+    """
+    prefix_backend, _ = split_model_prefix(model_id)
+    if prefix_backend is None or not backend:
+        return model_id
+    return f"{backend}/{model_id}"
+
+
+def model_choices(models: Optional[Dict[str, Any]], backend: Optional[str]) -> Tuple[List[str], str, str]:
+    """Dropdown choices, initial value and note for ``backend``.
+
+    Choices are model ids, never ``(label, value)`` pairs: with
+    ``allow_custom_value`` the Gradio dropdown writes its visible text back as
+    the value when it loses focus, so a label that differs from its value
+    would be sent as the model id. The backend default is pre-selected and
+    named in the note instead of in a label. Sending it explicitly resolves to
+    the same backend and model as sending no ``model``. An id that looks like
+    a backend prefix is qualified with ``backend`` (:func:`qualify_model_id`).
 
     :param models: ``GET /models`` response, or ``None`` when it failed
     :param backend: Selected backend (``ollama`` / ``dgx``)
-    :returns: ``(label, value)`` choices and a short note for the UI
+    :returns: ``(choices, value, note)``; ``value`` is ``""`` (no ``model``
+        sent) when the default is unknown
     """
     entry = None
     for item in (models or {}).get("backends") or []:
         if item.get("backend") == backend:
             entry = item
             break
-
-    default_model = (entry or {}).get("default_model")
-    default_label = f"Backend default ({default_model})" if default_model else "Backend default"
-    choices = [(default_label, "")]
     if entry is None:
-        return choices, "Model list unavailable — type a model id, or keep the backend default."
+        return [], "", "Model list unavailable — type a model id, or leave it empty for the backend default."
 
-    for model_id in entry.get("models") or []:
-        label = f"{model_id} (default)" if model_id == default_model else model_id
-        choices.append((label, model_id))
+    raw_default = (entry.get("default_model") or "").strip()
+    default_model = qualify_model_id(raw_default, backend) if raw_default else ""
+    choices = [qualify_model_id(m, backend) for m in entry.get("models") or [] if m]
+    if default_model and default_model not in choices:
+        choices.insert(0, default_model)
 
+    default_note = f"Default: `{raw_default}`." if raw_default else "No default model configured."
     error = (entry.get("error") or "").strip()
     if error:
-        return choices, f"Could not list `{backend}` models: {error}"
-    return choices, f"{len(choices) - 1} model(s) on `{backend}`."
+        return choices, default_model, f"{default_note} Could not list `{backend}` models: {error}"
+    return choices, default_model, f"{default_note} {len(entry.get('models') or [])} model(s) on `{backend}`."
 
 
 # ---------------------------------------------------------------------------
@@ -408,16 +428,17 @@ async def ask_agentic(
 
 
 def _model_picker_update(models: Optional[Dict[str, Any]], backend: str) -> Tuple[Any, str]:
-    choices, note = model_choices(models, backend)
-    return gr.update(choices=choices, value=""), note
+    choices, value, note = model_choices(models, backend)
+    return gr.update(choices=choices, value=value), note
 
 
-async def on_load(backend: str) -> Tuple[Any, str, str, Any, str, Optional[Dict[str, Any]]]:
+async def on_load(backend: str) -> Tuple[Any, str, str, Any, str, Optional[Dict[str, Any]], List[str]]:
     """Health check and model listing on page load.
 
     Returns the backend control, the DGX note, the status line, the model
-    picker, its note, and the ``GET /models`` payload kept in state so that
-    switching backends needs no new request.
+    picker, its note, the ``GET /models`` payload and the backend choices.
+    The last two are kept in state, so switching backends needs no new
+    request and :func:`on_example_loaded` can restore both lists.
 
     DGX is only removed from the backend choices when health succeeds and
     ``services.dgx`` is absent (the API only reports it when ``DGX__*`` is
@@ -436,6 +457,7 @@ async def on_load(backend: str) -> Tuple[Any, str, str, Any, str, Optional[Dict[
             picker,
             picker_note,
             models,
+            ALL_BACKENDS,
         )
 
     status_md = format_health_markdown(health)
@@ -452,18 +474,37 @@ async def on_load(backend: str) -> Tuple[Any, str, str, Any, str, Optional[Dict[
             picker,
             picker_note,
             models,
+            ["ollama"],
         )
 
     dgx_status = dgx.get("status") or "unknown"
     dgx_message = (dgx.get("message") or "").strip()
     note = f"DGX backend configured — health: {dgx_status}." + (f" {dgx_message}" if dgx_message else "")
     picker, picker_note = _model_picker_update(models, backend)
-    return (gr.update(choices=["ollama", "dgx"]), note, status_md, picker, picker_note, models)
+    return (gr.update(choices=ALL_BACKENDS), note, status_md, picker, picker_note, models, ALL_BACKENDS)
 
 
 def on_backend_change(backend: str, models: Optional[Dict[str, Any]]) -> Tuple[Any, str]:
     """Show the selected backend's models and reset to its default."""
     return _model_picker_update(models, backend)
+
+
+def on_example_loaded(
+    backend: str, model: str, models: Optional[Dict[str, Any]], backends: Optional[List[str]]
+) -> Tuple[Any, Any, str]:
+    """Restore the lists an example click reset, keeping the example's values.
+
+    ``gr.Examples`` sends each input its value together with the properties
+    it had when the page was built, so the backend control gets both backends
+    back and the model picker loses the models listed on load.
+    """
+    choices, _, note = model_choices(models, backend)
+    backend_choices = backends or ALL_BACKENDS
+    if backend not in backend_choices:
+        backend = backend_choices[0]
+        choices, _, note = model_choices(models, backend)
+        return gr.update(choices=backend_choices, value=backend), gr.update(choices=choices, value=""), note
+    return gr.update(choices=backend_choices), gr.update(choices=choices, value=model), note
 
 
 # ---------------------------------------------------------------------------
@@ -741,14 +782,15 @@ def create_gradio_interface():
                 )
                 dgx_note = gr.Markdown("", elem_classes=["ara-dgx-note"])
                 model_input = gr.Dropdown(
-                    choices=[("Backend default", "")],
+                    choices=[],
                     value="",
                     allow_custom_value=True,
                     filterable=True,
                     label="Model",
                     info="Models the selected backend serves, listed by the API on page load "
-                    "(`GET /api/v1/models`). You can also type an id; a `dgx/`, `dgx:`, `ollama/` "
-                    "or `ollama:` prefix picks the backend inline and overrides the backend control.",
+                    "(`GET /api/v1/models`); the default is pre-selected. Empty = backend default. "
+                    "You can also type an id; a `dgx/`, `dgx:`, `ollama/` or `ollama:` prefix "
+                    "picks the backend inline and overrides the backend control.",
                 )
                 model_note = gr.Markdown("", elem_classes=["ara-dgx-note"])
 
@@ -790,7 +832,7 @@ def create_gradio_interface():
             categories_tb,
         ]
 
-        gr.Examples(
+        examples = gr.Examples(
             examples=[
                 [
                     "How do IPF and IPU differ, and when should I use each to reconstruct a demographic "
@@ -875,12 +917,20 @@ def create_gradio_interface():
         )
 
         models_state = gr.State(None)
+        backends_state = gr.State(ALL_BACKENDS)
 
         interface.load(
             fn=on_load,
             inputs=[backend_radio],
-            outputs=[backend_radio, dgx_note, api_status, model_input, model_note, models_state],
+            outputs=[backend_radio, dgx_note, api_status, model_input, model_note, models_state, backends_state],
             show_progress="hidden",
+        )
+        examples.load_input_event.then(
+            fn=on_example_loaded,
+            inputs=[backend_radio, model_input, models_state, backends_state],
+            outputs=[backend_radio, model_input, model_note],
+            show_progress="hidden",
+            queue=False,
         )
         # .input, not .change: an example that sets both the backend and a
         # model must not have its model reset by the backend change.

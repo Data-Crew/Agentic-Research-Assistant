@@ -5,7 +5,15 @@ launch, no HTTP, no API calls.
 """
 
 import pytest
-from src.gradio_app import build_ask_payload, format_citations_html, model_choices
+from src.config import DGXSettings, Settings
+from src.gradio_app import (
+    build_ask_payload,
+    format_citations_html,
+    model_choices,
+    on_example_loaded,
+    qualify_model_id,
+)
+from src.services.llm.backends import resolve_llm_target
 
 # ---------------------------------------------------------------------------
 # build_ask_payload
@@ -241,34 +249,107 @@ MODELS_PAYLOAD = {
 }
 
 
-def test_model_choices_lists_the_selected_backend_after_its_default():
-    choices, note = model_choices(MODELS_PAYLOAD, "dgx")
+def test_model_choices_are_plain_ids_with_the_default_selected():
+    """Labels must equal values: the dropdown writes its visible text back as
+    the value on blur, so a decorated label would be sent as the model id."""
+    choices, value, note = model_choices(MODELS_PAYLOAD, "dgx")
 
-    assert choices == [
-        ("Backend default (deepseek-v4.1-flash)", ""),
-        ("qwen3.8-flash-next", "qwen3.8-flash-next"),
-        ("deepseek-v4.1-flash (default)", "deepseek-v4.1-flash"),
-    ]
-    assert "2 model(s)" in note
-
-
-def test_model_choices_default_sends_no_model():
-    """The default choice's value is empty, so build_ask_payload sends model=None."""
-    (_, value), *_ = model_choices(MODELS_PAYLOAD, "ollama")[0]
-    assert build_ask_payload("q", 3, True, "ollama", value, None, None, None)["model"] is None
+    assert choices == ["qwen3.8-flash-next", "deepseek-v4.1-flash"]
+    assert all(isinstance(c, str) for c in choices)
+    assert value == "deepseek-v4.1-flash"
+    assert "Default: `deepseek-v4.1-flash`" in note and "2 model(s)" in note
 
 
-def test_model_choices_without_a_listing_keeps_only_the_default():
-    choices, note = model_choices(None, "dgx")
+def test_model_choices_selected_value_is_a_model_the_api_accepts():
+    _, value, _ = model_choices(MODELS_PAYLOAD, "ollama")
+    payload = build_ask_payload("q", 3, True, "ollama", value, None, None, None)
+    assert payload["model"] == "llama3.2:1b"
+    assert payload["llm_backend"] == "ollama"
 
-    assert choices == [("Backend default", "")]
+
+def test_model_choices_without_a_listing_sends_no_model():
+    choices, value, note = model_choices(None, "dgx")
+
+    assert choices == []
+    assert value == ""
+    assert build_ask_payload("q", 3, True, "dgx", value, None, None, None)["model"] is None
     assert "unavailable" in note
 
 
-def test_model_choices_reports_a_listing_error():
+def test_model_choices_keeps_the_default_when_listing_failed():
     payload = {"backends": [{"backend": "dgx", "default_model": "deepseek-v4.1-flash", "models": [], "error": "status 530"}]}
 
-    choices, note = model_choices(payload, "dgx")
+    choices, value, note = model_choices(payload, "dgx")
 
-    assert choices == [("Backend default (deepseek-v4.1-flash)", "")]
+    assert choices == ["deepseek-v4.1-flash"]
+    assert value == "deepseek-v4.1-flash"
     assert "status 530" in note
+
+
+# ---------------------------------------------------------------------------
+# on_example_loaded
+# ---------------------------------------------------------------------------
+
+
+def test_example_restores_lists_and_keeps_its_model():
+    """gr.Examples resets choices to the build-time props; the follow-up
+    handler puts the listed models back without touching the example's model."""
+    backend_update, model_update, _ = on_example_loaded("ollama", "llama3.2:3b", MODELS_PAYLOAD, ["ollama", "dgx"])
+
+    assert backend_update["choices"] == ["ollama", "dgx"]
+    assert "value" not in backend_update
+    assert model_update["choices"] == ["llama3.2:1b", "llama3.2:3b"]
+    assert model_update["value"] == "llama3.2:3b"
+
+
+def test_example_cannot_reenable_an_unconfigured_backend():
+    backend_update, model_update, _ = on_example_loaded("dgx", "", MODELS_PAYLOAD, ["ollama"])
+
+    assert backend_update == {"__type__": "update", "choices": ["ollama"], "value": "ollama"}
+    assert model_update["choices"] == ["llama3.2:1b", "llama3.2:3b"]
+    assert model_update["value"] == ""
+
+
+# ---------------------------------------------------------------------------
+# Ids that look like a backend prefix
+# ---------------------------------------------------------------------------
+
+ROUTING_SETTINGS = Settings(
+    ollama_model="dgx:latest",
+    llm_backend="ollama",
+    dgx=DGXSettings(api_url="https://dgx.example.net/v1", api_key="", model="ollama/foo"),
+)
+
+
+@pytest.mark.parametrize(
+    "model_id, backend, expected",
+    [
+        ("deepseek-v4.1-flash", "dgx", "deepseek-v4.1-flash"),
+        ("llama3.2:1b", "ollama", "llama3.2:1b"),
+        ("ollama/foo", "dgx", "dgx/ollama/foo"),
+        ("dgx:latest", "ollama", "ollama/dgx:latest"),
+        ("dgx", "ollama", "ollama/dgx"),
+    ],
+)
+def test_qualify_model_id(model_id, backend, expected):
+    assert qualify_model_id(model_id, backend) == expected
+
+
+@pytest.mark.parametrize(
+    "backend, models, default, expected_model",
+    [
+        ("dgx", ["ollama/foo", "deepseek-v4.1-flash"], "ollama/foo", "ollama/foo"),
+        ("ollama", ["dgx:latest", "llama3.2:1b"], "dgx:latest", "dgx:latest"),
+    ],
+)
+def test_prefixed_looking_ids_reach_their_own_backend(backend, models, default, expected_model):
+    """Every listed id, default included, resolves to the backend it was listed under."""
+    payload = {"backends": [{"backend": backend, "default_model": default, "models": models, "error": None}]}
+    choices, value, _ = model_choices(payload, backend)
+
+    for choice in choices + [value]:
+        body = build_ask_payload("q", 3, True, backend, choice, None, None, None)
+        target = resolve_llm_target(ROUTING_SETTINGS, model=body["model"], llm_backend=body["llm_backend"])
+        assert target.backend.value == backend
+    body = build_ask_payload("q", 3, True, backend, value, None, None, None)
+    assert resolve_llm_target(ROUTING_SETTINGS, model=body["model"], llm_backend=body["llm_backend"]).model == (expected_model)
