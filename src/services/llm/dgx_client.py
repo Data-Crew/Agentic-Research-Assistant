@@ -104,6 +104,24 @@ class DGXClient:
         :raises DGXTimeoutError: If the endpoint times out
         :raises DGXException: If the endpoint answers with an error
         """
+        models = await self.list_models(error_prefix="DGX health check failed")
+        return {
+            "status": "healthy",
+            "message": f"DGX endpoint is serving {len(models)} model(s)",
+            "endpoint": self.base_url,
+            "models": models,
+            "default_model": self.default_model,
+        }
+
+    async def list_models(self, error_prefix: str = "Listing DGX models failed") -> List[str]:
+        """Return the model ids the endpoint serves (``GET /v1/models``).
+
+        :param error_prefix: Start of the message for unexpected errors
+        :returns: Model ids, in the order the endpoint lists them
+        :raises DGXConnectionError: If the endpoint cannot be reached
+        :raises DGXTimeoutError: If the endpoint times out
+        :raises DGXException: If the endpoint answers with an error
+        """
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 response = await client.get(f"{self.base_url}/models", headers=self.headers)
@@ -114,14 +132,7 @@ class DGXClient:
                         f"{response.text[:200]}"
                     )
 
-                models = [entry.get("id") for entry in response.json().get("data", [])]
-                return {
-                    "status": "healthy",
-                    "message": f"DGX endpoint is serving {len(models)} model(s)",
-                    "endpoint": self.base_url,
-                    "models": models,
-                    "default_model": self.default_model,
-                }
+                return [entry["id"] for entry in response.json().get("data", []) if entry.get("id")]
 
         except httpx.ConnectError as e:
             raise DGXConnectionError(f"Cannot connect to DGX endpoint {self.base_url}: {e}")
@@ -130,7 +141,7 @@ class DGXClient:
         except DGXException:
             raise
         except Exception as e:
-            raise DGXException(f"DGX health check failed: {e}")
+            raise DGXException(f"{error_prefix}: {e}")
 
     def _chat_payload(
         self,

@@ -5,7 +5,7 @@ launch, no HTTP, no API calls.
 """
 
 import pytest
-from src.gradio_app import build_ask_payload, format_citations_html
+from src.gradio_app import build_ask_payload, format_citations_html, model_choices
 
 # ---------------------------------------------------------------------------
 # build_ask_payload
@@ -221,3 +221,54 @@ def test_citations_snippet_summary_is_fixed_and_text_appears_once():
     html = format_citations_html([_citation(snippet="A short snippet.")], [])
     assert "<summary>Snippet</summary>" in html
     assert html.count("A short snippet.") == 1
+
+
+# ---------------------------------------------------------------------------
+# model_choices
+# ---------------------------------------------------------------------------
+
+MODELS_PAYLOAD = {
+    "default_backend": "ollama",
+    "backends": [
+        {"backend": "ollama", "default_model": "llama3.2:1b", "models": ["llama3.2:1b", "llama3.2:3b"], "error": None},
+        {
+            "backend": "dgx",
+            "default_model": "deepseek-v4.1-flash",
+            "models": ["qwen3.8-flash-next", "deepseek-v4.1-flash"],
+            "error": None,
+        },
+    ],
+}
+
+
+def test_model_choices_lists_the_selected_backend_after_its_default():
+    choices, note = model_choices(MODELS_PAYLOAD, "dgx")
+
+    assert choices == [
+        ("Backend default (deepseek-v4.1-flash)", ""),
+        ("qwen3.8-flash-next", "qwen3.8-flash-next"),
+        ("deepseek-v4.1-flash (default)", "deepseek-v4.1-flash"),
+    ]
+    assert "2 model(s)" in note
+
+
+def test_model_choices_default_sends_no_model():
+    """The default choice's value is empty, so build_ask_payload sends model=None."""
+    (_, value), *_ = model_choices(MODELS_PAYLOAD, "ollama")[0]
+    assert build_ask_payload("q", 3, True, "ollama", value, None, None, None)["model"] is None
+
+
+def test_model_choices_without_a_listing_keeps_only_the_default():
+    choices, note = model_choices(None, "dgx")
+
+    assert choices == [("Backend default", "")]
+    assert "unavailable" in note
+
+
+def test_model_choices_reports_a_listing_error():
+    payload = {"backends": [{"backend": "dgx", "default_model": "deepseek-v4.1-flash", "models": [], "error": "status 530"}]}
+
+    choices, note = model_choices(payload, "dgx")
+
+    assert choices == [("Backend default (deepseek-v4.1-flash)", "")]
+    assert "status 530" in note

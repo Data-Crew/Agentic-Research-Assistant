@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 API_BASE_URL = "http://localhost:8000/api/v1"
 ASK_TIMEOUT = httpx.Timeout(600.0, connect=10.0)
 HEALTH_TIMEOUT = httpx.Timeout(5.0, connect=3.0)
+MODELS_TIMEOUT = httpx.Timeout(15.0, connect=3.0)
 
 #: Domain tags offered as checkboxes. Doc-level tags (e.g. ``irs:p596-2025``)
 #: and any other tag can still be typed into the extra-tags field.
@@ -268,6 +269,45 @@ def format_answer_markdown(data: Dict[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Model picker (pure)
+# ---------------------------------------------------------------------------
+
+
+def model_choices(models: Optional[Dict[str, Any]], backend: Optional[str]) -> Tuple[List[Tuple[str, str]], str]:
+    """Dropdown choices for ``backend`` from a ``GET /models`` payload.
+
+    The first choice is always the backend default, with value ``""`` so the
+    request carries no ``model`` and the API applies ``OLLAMA_MODEL`` /
+    ``DGX__MODEL``. The other values are plain model ids: the backend control
+    already sends ``llm_backend``, so they need no ``dgx/`` prefix.
+
+    :param models: ``GET /models`` response, or ``None`` when it failed
+    :param backend: Selected backend (``ollama`` / ``dgx``)
+    :returns: ``(label, value)`` choices and a short note for the UI
+    """
+    entry = None
+    for item in (models or {}).get("backends") or []:
+        if item.get("backend") == backend:
+            entry = item
+            break
+
+    default_model = (entry or {}).get("default_model")
+    default_label = f"Backend default ({default_model})" if default_model else "Backend default"
+    choices = [(default_label, "")]
+    if entry is None:
+        return choices, "Model list unavailable — type a model id, or keep the backend default."
+
+    for model_id in entry.get("models") or []:
+        label = f"{model_id} (default)" if model_id == default_model else model_id
+        choices.append((label, model_id))
+
+    error = (entry.get("error") or "").strip()
+    if error:
+        return choices, f"Could not list `{backend}` models: {error}"
+    return choices, f"{len(choices) - 1} model(s) on `{backend}`."
+
+
+# ---------------------------------------------------------------------------
 # HTTP helpers (Gradio-facing)
 # ---------------------------------------------------------------------------
 
@@ -281,6 +321,18 @@ async def fetch_health() -> Optional[Dict[str, Any]]:
             return response.json()
     except Exception as e:
         logger.info("Health check failed: %s", e)
+        return None
+
+
+async def fetch_models() -> Optional[Dict[str, Any]]:
+    """GET /models; ``None`` when the API does not answer or predates it."""
+    try:
+        async with httpx.AsyncClient(timeout=MODELS_TIMEOUT) as client:
+            response = await client.get(f"{API_BASE_URL}/models")
+            response.raise_for_status()
+            return response.json()
+    except Exception as e:
+        logger.info("Model listing failed: %s", e)
         return None
 
 
@@ -355,8 +407,17 @@ async def ask_agentic(
     return format_answer_markdown(data), format_citations_html(data.get("citations"), data.get("sources"))
 
 
-async def on_load() -> Tuple[Any, str, str]:
-    """Health check on page load: status line + whether DGX can be selected.
+def _model_picker_update(models: Optional[Dict[str, Any]], backend: str) -> Tuple[Any, str]:
+    choices, note = model_choices(models, backend)
+    return gr.update(choices=choices, value=""), note
+
+
+async def on_load(backend: str) -> Tuple[Any, str, str, Any, str, Optional[Dict[str, Any]]]:
+    """Health check and model listing on page load.
+
+    Returns the backend control, the DGX note, the status line, the model
+    picker, its note, and the ``GET /models`` payload kept in state so that
+    switching backends needs no new request.
 
     DGX is only removed from the backend choices when health succeeds and
     ``services.dgx`` is absent (the API only reports it when ``DGX__*`` is
@@ -364,30 +425,45 @@ async def on_load() -> Tuple[Any, str, str]:
     stay selectable and the ask call will surface the real error.
     """
     health = await fetch_health()
+    models = await fetch_models()
     if health is None:
+        picker, picker_note = _model_picker_update(models, backend)
         return (
             gr.update(),
             "",
             "**API unreachable** — `" + API_BASE_URL + "` did not answer. "
             "Start the API (`uv run uvicorn src.main:app`) and reload this page.",
+            picker,
+            picker_note,
+            models,
         )
 
     status_md = format_health_markdown(health)
     services = health.get("services") or {}
     dgx = services.get("dgx")
     if dgx is None:
+        picker, picker_note = _model_picker_update(models, "ollama")
         return (
             gr.update(choices=["ollama"], value="ollama"),
             "DGX backend is not configured on the API — the `DGX__*` variables "
             "(`DGX__API_URL`, `DGX__API_KEY`, `DGX__MODEL`) are not set. See "
             "`docs/development/dgx-backend.md`.",
             status_md,
+            picker,
+            picker_note,
+            models,
         )
 
     dgx_status = dgx.get("status") or "unknown"
     dgx_message = (dgx.get("message") or "").strip()
     note = f"DGX backend configured — health: {dgx_status}." + (f" {dgx_message}" if dgx_message else "")
-    return (gr.update(choices=["ollama", "dgx"]), note, status_md)
+    picker, picker_note = _model_picker_update(models, backend)
+    return (gr.update(choices=["ollama", "dgx"]), note, status_md, picker, picker_note, models)
+
+
+def on_backend_change(backend: str, models: Optional[Dict[str, Any]]) -> Tuple[Any, str]:
+    """Show the selected backend's models and reset to its default."""
+    return _model_picker_update(models, backend)
 
 
 # ---------------------------------------------------------------------------
@@ -664,6 +740,17 @@ def create_gradio_interface():
                     info="Sends `llm_backend`. DGX appears only when the API has `DGX__*` configured.",
                 )
                 dgx_note = gr.Markdown("", elem_classes=["ara-dgx-note"])
+                model_input = gr.Dropdown(
+                    choices=[("Backend default", "")],
+                    value="",
+                    allow_custom_value=True,
+                    filterable=True,
+                    label="Model",
+                    info="Models the selected backend serves, listed by the API on page load "
+                    "(`GET /api/v1/models`). You can also type an id; a `dgx/`, `dgx:`, `ollama/` "
+                    "or `ollama:` prefix picks the backend inline and overrides the backend control.",
+                )
+                model_note = gr.Markdown("", elem_classes=["ara-dgx-note"])
 
         with gr.Accordion("Search & generation options", open=False):
             with gr.Row():
@@ -681,13 +768,6 @@ def create_gradio_interface():
                     info="BM25 + vector embeddings; uncheck for keyword-only",
                 )
             with gr.Row():
-                model_input = gr.Textbox(
-                    label="Model (optional)",
-                    placeholder="backend default — e.g. llama3.2:1b or dgx/deepseek-v4.1-flash",
-                    info="Empty = the backend's configured default (OLLAMA_MODEL / DGX__MODEL). "
-                    "A `dgx/`, `dgx:`, `ollama/` or `ollama:` prefix picks the backend inline "
-                    "and overrides the backend control (resolved by the API).",
-                )
                 categories_tb = gr.Textbox(
                     label="arXiv categories (advanced)",
                     info="Optional extra filter on top of domains; rarely needed, empty by default.",
@@ -794,9 +874,20 @@ def create_gradio_interface():
             show_progress=True,
         )
 
+        models_state = gr.State(None)
+
         interface.load(
             fn=on_load,
-            outputs=[backend_radio, dgx_note, api_status],
+            inputs=[backend_radio],
+            outputs=[backend_radio, dgx_note, api_status, model_input, model_note, models_state],
+            show_progress="hidden",
+        )
+        # .input, not .change: an example that sets both the backend and a
+        # model must not have its model reset by the backend change.
+        backend_radio.input(
+            fn=on_backend_change,
+            inputs=[backend_radio, models_state],
+            outputs=[model_input, model_note],
             show_progress="hidden",
         )
 
