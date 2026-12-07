@@ -1,8 +1,10 @@
+import asyncio
 import logging
 import time
-from typing import Dict, List, Optional
+from contextlib import suppress
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessageChunk, HumanMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import tools_condition
 from src.schemas.api.citation import citations_from_dicts
@@ -27,9 +29,30 @@ from .state import AgentState
 
 logger = logging.getLogger(__name__)
 
+# Node whose LLM tokens are the answer; the other nodes' tokens are internal JSON.
+ANSWER_NODE = "generate_answer"
+
+StreamEvent = Dict[str, Any]
+EventSink = Callable[[StreamEvent], None]
+
+
+def _chunk_text(content: Any) -> str:
+    """Text of a streamed message chunk (a string, or a list of content blocks)."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type") == "text":
+                parts.append(str(block.get("text") or ""))
+        return "".join(parts)
+    return ""
+
 
 class AgenticRAGService:
-    """Agentic RAG service 
+    """Agentic RAG service
 
     This implementation uses:
     - context_schema for dependency injection
@@ -176,6 +199,92 @@ class AgenticRAGService:
         :raises ValueError: If query is empty
         :raises LLMBackendError: If the requested backend is unknown or unconfigured
         """
+        resolved, top_k_to_use, use_hybrid_to_use = self._prepare(query, model, top_k, use_hybrid, llm_backend)
+        return await self._execute(query, resolved, user_id, top_k_to_use, use_hybrid_to_use, categories, domains, on_event=None)
+
+    def ask_stream(
+        self,
+        query: str,
+        user_id: str = "api_user",
+        model: Optional[str] = None,
+        top_k: Optional[int] = None,
+        use_hybrid: Optional[bool] = None,
+        categories: Optional[List[str]] = None,
+        domains: Optional[List[str]] = None,
+        llm_backend: Optional[str] = None,
+    ) -> AsyncIterator[StreamEvent]:
+        """Ask like :meth:`ask`, yielding events while the graph runs.
+
+        The question and the backend are checked here, before anything runs,
+        so the caller can answer those errors with an HTTP status. The events:
+
+        - ``{"type": "step", "node": <graph node>}`` when a node starts;
+        - ``{"type": "token", "text": <text>}`` for each piece of the answer
+          that ``generate_answer`` writes (the other nodes' tokens are not sent);
+        - ``{"type": "result", "result": <same dict as ask()>}`` once, last.
+
+        The final answer in ``result`` is authoritative: it can differ from the
+        streamed text, for example when the node falls back to an error
+        message. A failure during the run is raised from the iterator.
+
+        :raises ValueError: If query is empty
+        :raises LLMBackendError: If the requested backend is unknown or unconfigured
+        """
+        resolved, top_k_to_use, use_hybrid_to_use = self._prepare(query, model, top_k, use_hybrid, llm_backend)
+        return self._stream_events(query, resolved, user_id, top_k_to_use, use_hybrid_to_use, categories, domains)
+
+    async def _stream_events(
+        self,
+        query: str,
+        resolved: ResolvedLLM,
+        user_id: str,
+        top_k: int,
+        use_hybrid: bool,
+        categories: Optional[List[str]],
+        domains: Optional[List[str]],
+    ) -> AsyncIterator[StreamEvent]:
+        """Run the graph in its own task and relay its events.
+
+        The task keeps the Langfuse span context inside one task: an async
+        generator resumes in its consumer's context, so opening the span here
+        would detach it in the wrong one. Closing the iterator (a client that
+        disconnects) cancels the run.
+        """
+        queue: asyncio.Queue = asyncio.Queue()
+
+        async def run() -> None:
+            try:
+                result = await self._execute(
+                    query, resolved, user_id, top_k, use_hybrid, categories, domains, on_event=queue.put_nowait
+                )
+                queue.put_nowait({"type": "result", "result": result})
+            except Exception as e:
+                queue.put_nowait({"type": "error", "error": e})
+
+        task = asyncio.create_task(run())
+        try:
+            while True:
+                event = await queue.get()
+                if event["type"] == "error":
+                    raise event["error"]
+                yield event
+                if event["type"] == "result":
+                    return
+        finally:
+            if not task.done():
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+
+    def _prepare(
+        self,
+        query: str,
+        model: Optional[str],
+        top_k: Optional[int],
+        use_hybrid: Optional[bool],
+        llm_backend: Optional[str],
+    ) -> tuple[ResolvedLLM, int, bool]:
+        """Validate the question and resolve the backend, model and search settings."""
         # Validate input before touching any backend
         if not query or len(query.strip()) == 0:
             logger.error("Empty query received")
@@ -186,9 +295,23 @@ class AgenticRAGService:
             model=model or self.graph_config.model,
             llm_backend=llm_backend,
         )
-        model_to_use = resolved.model
         top_k_to_use = top_k if top_k is not None else self.graph_config.top_k
         use_hybrid_to_use = use_hybrid if use_hybrid is not None else self.graph_config.use_hybrid
+        return resolved, top_k_to_use, use_hybrid_to_use
+
+    async def _execute(
+        self,
+        query: str,
+        resolved: ResolvedLLM,
+        user_id: str,
+        top_k_to_use: int,
+        use_hybrid_to_use: bool,
+        categories: Optional[List[str]],
+        domains: Optional[List[str]],
+        on_event: Optional[EventSink],
+    ) -> dict:
+        """Run one request inside its Langfuse trace, streaming when ``on_event`` is set."""
+        model_to_use = resolved.model
 
         logger.info("=" * 80)
         logger.info("Starting Agentic RAG Request")
@@ -198,6 +321,7 @@ class AgenticRAGService:
         logger.info(f"Model: {model_to_use}")
         logger.info(f"Top-k: {top_k_to_use} hybrid={use_hybrid_to_use}")
         logger.info(f"Categories: {categories} domains: {domains}")
+        logger.info(f"Streaming: {on_event is not None}")
         logger.info("=" * 80)
 
         # Create trace if Langfuse is enabled (v3 SDK)
@@ -213,6 +337,7 @@ class AgenticRAGService:
                 "model": model_to_use,
                 "categories": categories,
                 "domains": domains,
+                "streaming": on_event is not None,
             }
             # V3 SDK: Use start_as_current_span - will be used with 'with' statement
             trace = self.langfuse_tracer.client.start_as_current_span(
@@ -240,6 +365,7 @@ class AgenticRAGService:
                         use_hybrid=use_hybrid_to_use,
                         categories=categories,
                         domains=domains,
+                        on_event=on_event,
                     )
             else:
                 return await self._run_workflow(
@@ -251,6 +377,7 @@ class AgenticRAGService:
                     use_hybrid=use_hybrid_to_use,
                     categories=categories,
                     domains=domains,
+                    on_event=on_event,
                 )
 
         try:
@@ -270,8 +397,13 @@ class AgenticRAGService:
         use_hybrid: bool,
         categories: Optional[List[str]] = None,
         domains: Optional[List[str]] = None,
+        on_event: Optional[EventSink] = None,
     ) -> dict:
-        """Execute the workflow with the given trace context."""
+        """Execute the workflow with the given trace context.
+
+        With ``on_event`` the graph is streamed and its steps and answer tokens
+        are passed to it (see :meth:`ask_stream`); the result is the same.
+        """
         try:
             start_time = time.time()
             model_to_use = resolved.model
@@ -327,11 +459,14 @@ class AgenticRAGService:
                 except Exception as e:
                     logger.warning(f"Failed to create CallbackHandler: {e}")
 
-            result = await self.graph.ainvoke(
-                state_input,
-                config=config,
-                context=runtime_context,
-            )
+            if on_event is None:
+                result = await self.graph.ainvoke(
+                    state_input,
+                    config=config,
+                    context=runtime_context,
+                )
+            else:
+                result = await self._stream_graph(state_input, config, runtime_context, on_event)
 
             execution_time = time.time() - start_time
             logger.info(f"✓ Graph execution completed in {execution_time:.2f}s")
@@ -407,6 +542,38 @@ class AgenticRAGService:
                 self.langfuse_tracer.flush()
 
             raise
+
+    async def _stream_graph(self, state_input: dict, config: dict, runtime_context: Context, on_event: EventSink) -> dict:
+        """Run the graph streaming, pass steps and answer tokens to ``on_event``, return the final state.
+
+        ``tasks`` reports each node as it starts, ``messages`` the LLM tokens
+        tagged with their node, ``values`` the state after each step (the last
+        one is the result). Nodes call ``ainvoke``; LangChain streams the model
+        anyway when a streaming handler is attached, which ``messages`` does.
+        Only ``AIMessageChunk`` pieces are tokens: ``messages`` also sends the
+        node's whole message when it returns.
+        """
+        result: Optional[dict] = None
+        async for mode, chunk in self.graph.astream(
+            state_input,
+            config=config,
+            context=runtime_context,
+            stream_mode=["tasks", "messages", "values"],
+        ):
+            if mode == "tasks":
+                if "result" not in chunk:
+                    on_event({"type": "step", "node": chunk.get("name")})
+            elif mode == "messages":
+                message, meta = chunk
+                if meta.get("langgraph_node") == ANSWER_NODE and isinstance(message, AIMessageChunk):
+                    text = _chunk_text(message.content)
+                    if text:
+                        on_event({"type": "token", "text": text})
+            elif mode == "values":
+                result = chunk
+        if result is None:
+            raise RuntimeError("The agent graph finished without a final state")
+        return result
 
     def _extract_answer(self, result: dict) -> str:
         """Extract final answer from graph result."""
@@ -486,8 +653,7 @@ class AgenticRAGService:
             logger.error(f"Failed to generate visualization - missing dependencies: {e}")
             logger.error("Install with: pip install pygraphviz or apt-get install graphviz")
             raise ImportError(
-                "Graph visualization requires pygraphviz. "
-                "Install with: pip install pygraphviz (requires graphviz system package)"
+                "Graph visualization requires pygraphviz. Install with: pip install pygraphviz (requires graphviz system package)"
             ) from e
         except Exception as e:
             logger.error(f"Failed to generate graph visualization: {e}")

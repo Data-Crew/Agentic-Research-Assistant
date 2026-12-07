@@ -78,3 +78,19 @@ class TestLangfuseFailuresAreStillSwallowed:
 
         with t.trace_rag_request(query="q") as span:
             assert span is None
+
+
+class TestCallbackHandler:
+    """Pending #7: the v3 handler rejected the trace_name/user_id/... keywords."""
+
+    def test_builds_a_v3_handler(self, tracer):
+        from langfuse.langchain import CallbackHandler
+
+        handler = tracer.get_callback_handler()
+
+        assert isinstance(handler, CallbackHandler)
+
+    def test_disabled_tracer_has_no_handler(self, tracer):
+        tracer.client = None
+
+        assert tracer.get_callback_handler() is None

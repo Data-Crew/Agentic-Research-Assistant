@@ -21,7 +21,7 @@ docs/
 ├── linear-rag/                     ← POST /ask and /stream
 │   ├── concepts.md
 │   └── example-queries.md
-├── agentic-rag/                    ← POST /ask-agentic + /feedback
+├── agentic-rag/                    ← POST /ask-agentic (+ /stream) + /feedback
 │   ├── concepts.md
 │   ├── example-queries.md
 │   └── feedback-example-queries.md

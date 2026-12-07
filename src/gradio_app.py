@@ -1,4 +1,4 @@
-"""Gradio demo for the agentic research endpoint (POST /api/v1/ask-agentic).
+"""Gradio demo for the agentic research endpoint (POST /api/v1/ask-agentic/stream).
 
 The UI demos the agent over the mixed index — scientific profiles (arXiv
 ``cs-ai``, synthetic populations, knowledge graphs) and operational corpora
@@ -11,9 +11,12 @@ API running.
 
 import asyncio
 import html
+import json
 import logging
 import re
 import time
+from contextlib import suppress
+from dataclasses import dataclass
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 import gradio as gr
@@ -393,59 +396,113 @@ def _error_detail(response: httpx.Response) -> str:
     return text[:500] if text else "no error detail"
 
 
-def format_progress(elapsed_seconds: float, llm_backend: Optional[str], model: Optional[str]) -> str:
-    """Answer-area text while ``/ask-agentic`` runs.
+# Agent steps as named by /ask-agentic/stream ``{"step": ...}`` events.
+STEP_LABELS = {
+    "guardrail": "Checking that the question is in scope",
+    "out_of_scope": "The question looks out of scope",
+    "retrieve": "Searching the index",
+    "tool_retrieve": "Searching the index",
+    "grade_documents": "Grading the retrieved chunks",
+    "rewrite_query": "Rewriting the query",
+    "generate_answer": "Writing the answer",
+}
 
-    The endpoint answers only at the end, so this shows that the request is
-    alive, where it went and for how long, not which step the agent is on.
-    """
+
+def _clock(elapsed_seconds: float) -> str:
+    minutes, seconds = divmod(int(elapsed_seconds), 60)
+    return f"{minutes} min {seconds:02d} s" if minutes else f"{seconds} s"
+
+
+def format_progress(elapsed_seconds: float, llm_backend: Optional[str], model: Optional[str], step: Optional[str] = None) -> str:
+    """Answer-area text before the first words of the answer arrive."""
     prefix_backend, bare_model = split_model_prefix((model or "").strip() or None)
     backend = prefix_backend.value if prefix_backend else ((llm_backend or "").strip() or "default backend")
     target = f"`{backend}` · `{bare_model}`" if bare_model else f"`{backend}` · default model"
-    minutes, seconds = divmod(int(elapsed_seconds), 60)
-    clock = f"{minutes} min {seconds:02d} s" if minutes else f"{seconds} s"
-    return (
-        f"⏳ **Working… {clock}** — {target}\n\n"
-        "The agent validates the question, retrieves and grades chunks, may rewrite the query, "
-        "then writes the answer. The answer appears when the whole run finishes; on the DGX "
-        "that can take a few minutes."
-    )
+    label = STEP_LABELS.get(step or "", step) if step else "Starting the agent"
+    return f"⏳ **Working… {_clock(elapsed_seconds)}** — {target}\n\n{label}…"
 
 
-async def ask_agentic(
-    query: str,
-    top_k: int,
-    use_hybrid: bool,
-    llm_backend: str,
-    model: str,
-    domains: Optional[List[str]],
-    extra_domains: str,
-    categories: str,
-) -> Tuple[str, str]:
-    """POST /ask-agentic and render (answer markdown, citations HTML)."""
-    if not (query or "").strip():
-        return "Please enter a question.", ""
+def format_partial_answer(text: str, elapsed_seconds: float) -> str:
+    """The answer written so far, with a running clock under it."""
+    return f"{text.rstrip()}\n\n---\n⏳ _Writing… {_clock(elapsed_seconds)}_"
 
-    payload = build_ask_payload(query, top_k, use_hybrid, llm_backend, model, domains, extra_domains, categories)
 
+def format_ask_error(message: str, partial_text: str = "") -> str:
+    """An error, under whatever part of the answer had already arrived."""
+    if partial_text.strip():
+        return f"{partial_text.rstrip()}\n\n---\n**{message}**"
+    return f"**{message}**"
+
+
+async def stream_agentic(payload: Dict[str, Any]) -> AsyncIterator[Dict[str, Any]]:
+    """POST /ask-agentic/stream and yield its events.
+
+    Yields the API's events (``step``, ``chunk``, ``done``, ``error``) as
+    dicts and stops after ``done`` or ``error``. A failed connection or a
+    non-200 answer is yielded as an ``error`` event.
+    """
     try:
         async with httpx.AsyncClient(timeout=ASK_TIMEOUT) as client:
-            response = await client.post(f"{API_BASE_URL}/ask-agentic", json=payload)
+            async with client.stream("POST", f"{API_BASE_URL}/ask-agentic/stream", json=payload) as response:
+                if response.status_code != 200:
+                    await response.aread()
+                    detail = _error_detail(response)
+                    if response.status_code == 404:
+                        detail += " — the API may predate /ask-agentic/stream; rebuild it with `make api`"
+                    yield {"error": f"API error {response.status_code}: {detail}"}
+                    return
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    try:
+                        event = json.loads(line[len("data:") :])
+                    except ValueError:
+                        logger.warning("Skipping a malformed stream line: %.200s", line)
+                        continue
+                    if not isinstance(event, dict):
+                        continue
+                    yield event
+                    if event.get("done") or event.get("error"):
+                        return
     except httpx.RequestError as e:
-        return f"**Connection error:** {e}\n\nMake sure the API server is running at `{API_BASE_URL}`.", ""
-    except Exception as e:
-        return f"**Unexpected error:** {e}", ""
+        yield {"error": f"Connection error: {e or type(e).__name__}. Make sure the API server is running at {API_BASE_URL}."}
 
-    if response.status_code != 200:
-        detail = _error_detail(response)
-        return f"**API error {response.status_code}:** {detail}", ""
 
-    try:
-        data = response.json()
-    except Exception as e:
-        return f"**Unexpected error:** could not parse the API response: {e}", ""
+@dataclass
+class AskRun:
+    """What the answer area shows, built from the stream's events."""
 
-    return format_answer_markdown(data), format_citations_html(data.get("citations"), data.get("sources"))
+    step: Optional[str] = None
+    text: str = ""
+    final: Optional[Dict[str, Any]] = None
+    error: Optional[str] = None
+
+    @property
+    def finished(self) -> bool:
+        return self.final is not None or self.error is not None
+
+    def apply(self, event: Dict[str, Any]) -> None:
+        if event.get("error"):
+            self.error = str(event["error"])
+        elif event.get("done"):
+            self.final = event
+        elif "chunk" in event:
+            self.text += str(event.get("chunk") or "")
+        elif event.get("step"):
+            self.step = str(event["step"])
+
+    def render(self, elapsed_seconds: float, llm_backend: Optional[str], model: Optional[str]) -> Tuple[str, str]:
+        """``(answer markdown, citations HTML)`` for the current state."""
+        if self.final is not None:
+            # The final answer is authoritative; it can differ from the streamed text.
+            return format_answer_markdown(self.final), format_citations_html(
+                self.final.get("citations"), self.final.get("sources")
+            )
+        if self.error is not None:
+            return format_ask_error(self.error, self.text), ""
+        if self.text:
+            return format_partial_answer(self.text, elapsed_seconds), ""
+        return format_progress(elapsed_seconds, llm_backend, model, self.step), ""
 
 
 def _model_picker_update(models: Optional[Dict[str, Any]], backend: str) -> Tuple[Any, str]:
@@ -529,9 +586,12 @@ def on_example_loaded(
 
 
 PROGRESS_TICK_SECONDS = 1.0
+# Fastest redraw while the answer streams; tokens arrive far faster than this.
+RENDER_INTERVAL_SECONDS = 0.25
+STREAM_CUT_SHORT = "The API closed the stream before the answer was complete."
 
 
-async def ask_agentic_with_progress(
+async def ask_agentic_streaming(
     query: str,
     top_k: int,
     use_hybrid: bool,
@@ -541,32 +601,62 @@ async def ask_agentic_with_progress(
     extra_domains: str,
     categories: str,
 ) -> AsyncIterator[Tuple[str, str, Any, Any]]:
-    """Run :func:`ask_agentic` while showing a running timer.
+    """Ask through /ask-agentic/stream and show the answer as it is written.
 
     Yields ``(answer markdown, citations HTML, Ask button update, question
-    update)``: a timer every :data:`PROGRESS_TICK_SECONDS` with the button and
-    the question locked, so Enter cannot start a second run, then the result
-    with both unlocked. Leaving the page cancels the request.
+    update)``. Until the first words arrive, the answer area shows a running
+    timer and the agent's current step; then the answer so far, redrawn at
+    most every :data:`RENDER_INTERVAL_SECONDS`; at the end the final answer
+    with its citations. The button and the question stay locked while it
+    runs, so Enter cannot start a second run. Leaving the page closes the
+    stream, which stops the run on the API.
     """
     if not (query or "").strip():
         yield "Please enter a question.", "", gr.update(interactive=True), gr.update(interactive=True)
         return
 
+    payload = build_ask_payload(query, top_k, use_hybrid, llm_backend, model, domains, extra_domains, categories)
     started = time.monotonic()
-    task = asyncio.create_task(ask_agentic(query, top_k, use_hybrid, llm_backend, model, domains, extra_domains, categories))
+    run = AskRun()
+    events = stream_agentic(payload)
+    pending: "asyncio.Future[Dict[str, Any]]" = asyncio.ensure_future(anext(events))
+    locked = gr.update(interactive=False)
+
+    def view() -> Tuple[str, str]:
+        return run.render(time.monotonic() - started, llm_backend, model)
+
     try:
-        while not task.done():
-            locked = gr.update(interactive=False)
-            yield format_progress(time.monotonic() - started, llm_backend, model), "", locked, locked
-            await asyncio.wait({task}, timeout=PROGRESS_TICK_SECONDS)
-        answer, citations = task.result()
-        yield answer, citations, gr.update(interactive=True), gr.update(interactive=True)
+        yield (*view(), locked, locked)
+        last_render = time.monotonic()
+        dirty = False
+        while True:
+            await asyncio.wait({pending}, timeout=RENDER_INTERVAL_SECONDS if dirty else PROGRESS_TICK_SECONDS)
+            if pending.done():
+                try:
+                    run.apply(pending.result())
+                except StopAsyncIteration:
+                    if not run.finished:
+                        run.error = STREAM_CUT_SHORT
+                if run.finished:
+                    break
+                pending = asyncio.ensure_future(anext(events))
+                dirty = True
+                if time.monotonic() - last_render < RENDER_INTERVAL_SECONDS:
+                    continue
+            yield (*view(), locked, locked)
+            last_render = time.monotonic()
+            dirty = False
+        yield (*view(), gr.update(interactive=True), gr.update(interactive=True))
     except Exception as e:
         logger.exception("Agentic ask failed")
-        yield f"**Unexpected error:** {e}", "", gr.update(interactive=True), gr.update(interactive=True)
+        message = format_ask_error(f"Unexpected error: {e}", run.text)
+        yield message, "", gr.update(interactive=True), gr.update(interactive=True)
     finally:
-        if not task.done():
-            task.cancel()
+        if not pending.done():
+            pending.cancel()
+            with suppress(BaseException):
+                await pending
+        await events.aclose()
 
 
 # ---------------------------------------------------------------------------
@@ -965,16 +1055,16 @@ def create_gradio_interface():
             ],
         )
 
-        # Our own timer replaces Gradio's overlay, which only showed a small
-        # "processing" counter that was easy to miss.
+        # Our own timer, step and streamed answer replace Gradio's overlay,
+        # which only showed a small "processing" counter that was easy to miss.
         ask_btn.click(
-            fn=ask_agentic_with_progress,
+            fn=ask_agentic_streaming,
             inputs=ask_inputs,
             outputs=[answer_md, citations_html, ask_btn, query_input],
             show_progress="hidden",
         )
         query_input.submit(
-            fn=ask_agentic_with_progress,
+            fn=ask_agentic_streaming,
             inputs=ask_inputs,
             outputs=[answer_md, citations_html, ask_btn, query_input],
             show_progress="hidden",

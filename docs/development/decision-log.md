@@ -25,11 +25,11 @@ and **Incidents** explain why the rules are what they are.
 
 ## Current state
 
-_Last rewritten: 2026-12-07 by Claude (Gradio ask progress). Counts measured
-2026-11-27 by Claude with read-only queries._
+_Last rewritten: 2026-12-07 by Claude (agentic answer streaming). Counts
+measured 2026-11-27 by Claude with read-only queries._
 
-**Code.** `main` holds every merged task; no feature branch or worktree is
-open. Landed so far:
+**Code.** `main` holds every merged task. Open: `feat/agentic-stream`
+(PR #18). Landed so far:
 
 - PR #3: indexer fix with stable chunk ids (D-003, D-006), recovery script
   (D-004), page backfill fixes, cache key on the resolved backend/model, DGX
@@ -44,15 +44,17 @@ open. Landed so far:
   the `make health` checks, and the `make inspect-db` / `make gradio`
   shortcuts (`ed52c6f`).
 - PR #9: this log restructured as a handoff, and `AGENTS.md`.
-- PR #10 and `fix/decision-log-renames`: fixes to the decision-log PR check.
-- `feat/gradio-ask-progress` (local, not pushed yet): a running timer in
-  Gradio while `/ask-agentic` works.
+- PR #10 and #11: fixes to the decision-log PR check.
 - PR #12: DGX docs and examples moved to the SGLang DeepSeek stack (INC-004).
 - PR #13: `GET /api/v1/models` and the Gradio model dropdown filled from it.
-- `fix/gradio-model-picker` (PR open): fixes for the four Devin Review
-  findings on PR #13 and on the fix itself (INC-005).
-- `chore/make-api` (local, not pushed yet, stacked on
-  `fix/gradio-model-picker`): the `make api` shortcut.
+- PR #14: fixes for the four Devin Review findings on PR #13 and on the fix
+  itself (INC-005).
+- PR #15: the `make api` shortcut.
+- PR #16: DGX docs for `qwen4-35b-a3b`.
+- PR #17: a running timer in Gradio while a question runs.
+- `feat/agentic-stream` (not merged): `POST /api/v1/ask-agentic/stream`, the
+  Gradio demo showing the agent's step and the answer as it is written, and
+  the fix for the Langfuse `CallbackHandler` `trace_name` error.
 
 **Checks.** `.github/workflows/decision-log.yml` fails a PR to `main` that
 changes code or runtime config (`src/`, `airflow/`, `tools/`, `config/`,
@@ -120,8 +122,9 @@ Every paper with text has chunks: 542 − 24 = 518.
 
 **Ways to query.**
 
-- API: `/api/v1/hybrid-search`, `/ask`, `/stream`, `/ask-agentic`. Try them in
-  Swagger at `:8000/docs`. `/api/v1/models` lists the models each backend
+- API: `/api/v1/hybrid-search`, `/ask`, `/stream`, `/ask-agentic`, and on
+  `feat/agentic-stream` `/ask-agentic/stream`. Try them in Swagger at
+  `:8000/docs`. `/api/v1/models` lists the models each backend
   serves.
 - Gradio: `make gradio` (or `uv run python gradio_launcher.py`) →
   `127.0.0.1:7861`.
@@ -188,17 +191,12 @@ the outcome in History.
 6. **Zero-chunk papers from 2026-11-09.** 8 papers stored by a DAG run around
    15:04 UTC ended with zero chunks; the recovery covered them. The cause in
    that run's Airflow log was never checked.
-7. **Langfuse callback for the agentic graph.** Every `/ask-agentic` request
-   logs `Error creating CallbackHandler: LangchainCallbackHandler.__init__()
-   got an unexpected keyword argument 'trace_name'` (seen 2026-12-03). The
-   request still succeeds; the LangChain-level trace is probably missing.
-   Likely a Langfuse SDK v3 signature change; not investigated.
-8. **Agentic steps in Gradio.** `/ask-agentic` answers only at the end
-   (3 min 41 s on `deepseek-v4.1-flash`, 2026-12-03). Gradio now shows a
-   running timer and locks the inputs (`feat/gradio-ask-progress`), but not
-   which step the agent is on. That needs a streaming or progress endpoint
-   in the API.
-9. **Telegram setup docs.** How to create the bot and set
+7. **Try the agentic stream on the real stack.** `feat/agentic-stream` is
+   covered by unit tests with fake models only. After merging: `make api`,
+   restart `make gradio`, ask one question on each backend, and check that
+   the text appears while the answer is written and that Langfuse shows the
+   graph's LLM calls under the request's trace (the #7 fix).
+8. **Telegram setup docs.** How to create the bot and set
    `TELEGRAM__BOT_TOKEN` is not documented; `docs/agentic-rag/concepts.md`
    only points to the code.
 
@@ -242,6 +240,52 @@ Newest first. Entries before 2026-11-27 were moved here unchanged from the old
 the plan at the time, not now.
 
 ### 2026-12-07
+
+**Agentic answers stream as they are written; Langfuse callback fixed
+(Claude, `feat/agentic-stream`).** The owner asked whether showing the
+agent's steps was worth it. Measured first, on the DGX directly (one
+streaming chat request to `deepseek-v4.1-flash` with the app's settings,
+`reasoning_effort` low, script in the session scratchpad): first reasoning
+token at 1.4 s, first answer token at 5.4 s, 258 words done at 19.3 s, so the
+model thinks for ~4 s and then writes ~18 words/s. The API log for the
+owner's three `/ask-agentic` runs that day: 41–57 s end to end, of which
+10–23 s before generation and 30–36 s generating ~7,000–7,850 characters.
+With streaming the text should start at ~15–28 s instead of 41–57 s. Steps
+alone would not help much: generation is most of the wait.
+
+- **API.** New `POST /api/v1/ask-agentic/stream`, same `AskRequest`,
+  Server-Sent Events: `{"step": <node>}`, `{"chunk": <text>}`, a final
+  `{"done": true, …}` with the `/ask-agentic` response fields, or
+  `{"error": …}`. An empty question or an unconfigured backend is still a 422
+  before the stream starts. `/ask-agentic` is unchanged.
+- **Service.** `AgenticRAGService.ask_stream()` runs the same graph with
+  `graph.astream(stream_mode=["tasks", "messages", "values"])` and forwards
+  node starts and the `generate_answer` node's tokens; the other nodes'
+  tokens (structured JSON) are dropped. No node changed: LangChain streams a
+  node's `ainvoke` when LangGraph's message handler is attached. The run
+  goes in its own task so the Langfuse span opens and closes in one context;
+  closing the stream cancels it. `ask()` still uses `graph.ainvoke`.
+- **Gradio.** `ask_agentic_streaming` replaces the timer-only handler: the
+  timer now names the current step, then the answer appears as it is
+  written (redrawn at most every 0.25 s), then the final answer with
+  citations replaces it. An error after the text started keeps the text.
+  A 404 from an old API says to run `make api`.
+- **Pending #7 fixed.** Langfuse 3.9's `CallbackHandler` takes only
+  `public_key` and `update_trace`; `get_callback_handler` passed
+  `trace_name`, `user_id`, … and every agentic request logged a
+  `TypeError`, so the graph's LLM calls were not traced. It now passes the
+  public key only; trace attributes stay on the request span. The unused
+  `trace_langgraph_agent` helper went with it.
+- **Devin Review finding on PR #18.** OpenAPI listed the stream's 200
+  response as `application/json`. The route now declares
+  `response_class=StreamingResponse` and a `text/event-stream` 200 response;
+  a test checks `/openapi.json`.
+
+Tests: 21 new (service events and filtering, a real LangGraph graph with a
+fake chat model, cancellation, router SSE and errors, Gradio reducer and
+handler, SSE parsing over `httpx.MockTransport`, the Langfuse handler);
+`uv run pytest`: 533 passed. Not tried against the running API or in a
+browser (pending #7).
 
 **Gradio shows that a question is running (Claude,
 `feat/gradio-ask-progress`).** The owner reported that after clicking Ask the

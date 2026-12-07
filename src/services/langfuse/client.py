@@ -34,25 +34,15 @@ class LangfuseTracer:
         else:
             logger.info("Langfuse tracing disabled or missing credentials")
 
-    def get_callback_handler(
-        self,
-        trace_name: Optional[str] = None,
-        user_id: Optional[str] = None,
-        session_id: Optional[str] = None,
-        metadata: Optional[Dict[str, Any]] = None,
-        tags: Optional[list[str]] = None,
-    ):
+    def get_callback_handler(self):
         """
         Get a CallbackHandler for LangChain/LangGraph integration.
 
-        This is the v3 recommended approach - all LLM calls are automatically traced.
-
-        Args:
-            trace_name: Optional name for the trace
-            user_id: Optional user identifier
-            session_id: Optional session identifier
-            metadata: Additional metadata to attach to the trace
-            tags: Optional tags for the trace
+        In Langfuse v3 the handler only takes ``public_key`` and
+        ``update_trace``. Trace attributes (name, user, session, metadata,
+        tags) belong to the enclosing span, which the handler joins through the
+        current OpenTelemetry context; passing them here raised ``TypeError``
+        and left the graph's LLM calls untraced.
 
         Returns:
             CallbackHandler instance if Langfuse is enabled, None otherwise
@@ -61,72 +51,12 @@ class LangfuseTracer:
             return None
 
         try:
-            # Import v3 CallbackHandler (new path)
             from langfuse.langchain import CallbackHandler
 
-            # Create handler with trace metadata
-            # Note: flush settings are now on the client, not the handler
-            handler = CallbackHandler(
-                trace_name=trace_name,
-                user_id=user_id,
-                session_id=session_id,
-                metadata=metadata,
-                tags=tags,
-            )
-            return handler
+            return CallbackHandler(public_key=self.settings.public_key)
         except Exception as e:
             logger.error(f"Error creating CallbackHandler: {e}")
             return None
-
-    @contextmanager
-    def trace_langgraph_agent(
-        self,
-        name: str,
-        user_id: Optional[str] = None,
-        session_id: Optional[str] = None,
-        metadata: Optional[Dict[str, Any]] = None,
-        tags: Optional[list[str]] = None,
-    ):
-        """
-        Context manager to wrap LangGraph agent execution with a top-level trace span.
-
-        This follows the Langfuse LangGraph cookbook pattern of wrapping the entire
-        graph invocation in a span for better observability.
-
-        Usage:
-            with tracer.trace_langgraph_agent(name="agentic_rag", ...) as (trace_ctx, handler):
-                result = graph.invoke(input, config={"callbacks": [handler]})
-                trace_ctx.update(output=result)
-
-        Args:
-            name: Name for the trace span (e.g., "agentic_rag_graph")
-            user_id: Optional user identifier
-            session_id: Optional session identifier
-            metadata: Additional metadata to attach
-            tags: Optional tags for the trace
-
-        Yields:
-            Tuple of (trace_context, callback_handler) for graph execution
-        """
-        if not self.client:
-            # Return no-op context if Langfuse is disabled
-            yield (None, None)
-            return
-
-        # Create callback handler for LangChain/LangGraph integration
-        # The handler will automatically create traces
-        handler = self.get_callback_handler(
-            trace_name=name,
-            user_id=user_id,
-            session_id=session_id,
-            metadata=metadata,
-            tags=tags,
-        )
-
-        # In Langfuse v3, the CallbackHandler manages tracing automatically
-        # We just need to return the handler and a placeholder trace context
-        # The actual trace will be created by the handler
-        yield (None, handler)
 
     def get_trace_id(self, trace=None) -> Optional[str]:
         """

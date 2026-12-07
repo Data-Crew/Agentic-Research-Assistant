@@ -24,7 +24,8 @@ same file** (there is no separate `feedback.py`):
 
 | Route | Role |
 |---|---|
-| `POST /api/v1/ask-agentic` | Accept JSON → call `AgenticRAGService.ask()` |
+| `POST /api/v1/ask-agentic` | Accept JSON → call `AgenticRAGService.ask()` → whole answer at the end |
+| `POST /api/v1/ask-agentic/stream` | Same body → `AgenticRAGService.ask_stream()` → Server-Sent Events: steps, answer text as it is written, then the full response |
 | `POST /api/v1/feedback` | Accept `trace_id` + score → call `langfuse_tracer.submit_feedback()` |
 
 ### LangGraph (agent orchestration)
@@ -87,7 +88,11 @@ src/routers/
 └── agentic_ask.py     → AgenticRAGService (LangGraph) + /feedback
 ```
 
-**Only `/ask-agentic` uses LangGraph.** `/ask` and `/stream` do not.
+**Only `/ask-agentic` and `/ask-agentic/stream` use LangGraph.** `/ask` and
+`/stream` do not. Both agentic routes run the same graph: `ask()` calls
+`graph.ainvoke`, `ask_stream()` calls `graph.astream` and forwards the steps
+and the `generate_answer` node's tokens. The other nodes' tokens (guardrail,
+grading, rewrite JSON) are not sent.
 
 ---
 
