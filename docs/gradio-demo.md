@@ -1,6 +1,6 @@
 # Gradio demo — agentic research console
 
-Browser UI for `POST /api/v1/ask-agentic` over the **mixed index**: scientific
+Browser UI for the agentic endpoint (`POST /api/v1/ask-agentic/stream`) over the **mixed index**: scientific
 profiles (arXiv `cs-ai`, synthetic populations, knowledge graphs) and
 operational corpora (IRS publications, FAA curator protocols).
 
@@ -19,7 +19,8 @@ What must be up:
 
 - **The API** at `http://localhost:8000` (`uv run uvicorn src.main:app`). The UI
   calls `GET /api/v1/health` and `GET /api/v1/models` on load, and
-  `POST /api/v1/ask-agentic` per question.
+  `POST /api/v1/ask-agentic/stream` per question. An API built before that
+  route existed answers 404; the UI then says to rebuild it with `make api`.
 - **Ollama** for the default backend — or the **DGX** when `DGX__*` is
   configured on the API (see [`development/dgx-backend.md`](./development/dgx-backend.md)).
 - Retrieval still needs OpenSearch + Jina; generation needs the chosen backend.
@@ -28,11 +29,17 @@ What must be up:
 
 ## Controls
 
-- **Question** — free text; Enter submits. While a question runs, the answer
-  area shows "⏳ Working… N s" with the backend and model, updated every
-  second, and the question and the Ask button are locked until the answer
-  arrives. `/ask-agentic` answers only at the end, so the timer shows that the
-  request is alive, not which step the agent is on.
+- **Question** — free text; Enter submits. While a question runs, the
+  question and the Ask button are locked. The answer area shows, in turn:
+  - "⏳ Working… N s" with the backend, the model and the agent's current
+    step ("Searching the index…", "Grading the retrieved chunks…"), updated
+    every second;
+  - the answer as it is written, with "Writing… N s" under it;
+  - the final answer with its run details and citations. The final answer
+    replaces the streamed text; they normally match.
+
+  If the run fails after the answer started, the text so far stays and the
+  error appears under it. Closing the page stops the run on the API.
 - **Corpus domains** — checkbox multi-select, OR filter. Known tags: `cs-ai`,
   `synthetic-population`, `knowledge-graphs`, `ye-2009-ipu`, `irs-2025`,
   `faa-curator`. Leave all unchecked to search the whole index.

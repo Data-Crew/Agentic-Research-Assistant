@@ -1,15 +1,17 @@
 """Unit tests for the Gradio agentic-demo helpers.
 
-Pure functions only: request-body building and citation formatting. No Gradio
-launch, no HTTP, no API calls.
+No Gradio launch and no real API: HTTP goes through ``httpx.MockTransport``
+and the streaming handler is fed fake event streams.
 """
 
 import asyncio
 
+import httpx
 import pytest
 from src import gradio_app
 from src.config import DGXSettings, Settings
 from src.gradio_app import (
+    AskRun,
     build_ask_payload,
     format_citations_html,
     format_progress,
@@ -379,33 +381,180 @@ def test_format_progress(elapsed, backend, model, expected):
         assert part in text
 
 
-async def test_progress_locks_inputs_until_the_answer(monkeypatch):
-    release = asyncio.Event()
+def test_format_progress_names_the_current_step():
+    assert format_progress(4, "dgx", "", "grade_documents").endswith("Grading the retrieved chunks…")
+    assert format_progress(4, "dgx", "", None).endswith("Starting the agent…")
+    assert format_progress(4, "dgx", "", "new_node").endswith("new_node…")
 
-    async def fake_ask(*_args):
-        await release.wait()
-        return "the answer", "<citations>"
 
-    monkeypatch.setattr(gradio_app, "ask_agentic", fake_ask)
+# ---------------------------------------------------------------------------
+# Streaming /ask-agentic/stream
+# ---------------------------------------------------------------------------
+
+FINAL = {
+    "done": True,
+    "answer": "IPF rakes the margins.",
+    "llm_backend": "dgx",
+    "model": "deepseek-v4.1-flash",
+    "search_mode": "hybrid",
+    "chunks_used": 2,
+    "retrieval_attempts": 1,
+    "reasoning_steps": ["Generated answer from context"],
+    "citations": [],
+    "sources": ["https://example.org/ipf.pdf"],
+}
+
+
+def test_ask_run_shows_step_then_text_then_final_answer():
+    run = AskRun()
+    run.apply({"step": "retrieve"})
+    assert "Searching the index…" in run.render(3, "dgx", "")[0]
+
+    run.apply({"step": "generate_answer"})
+    run.apply({"chunk": "IPF rakes"})
+    run.apply({"chunk": " the margins"})
+    answer, citations = run.render(30, "dgx", "")
+    assert answer.startswith("IPF rakes the margins")
+    assert "Writing… 30 s" in answer and citations == ""
+
+    run.apply(FINAL)
+    answer, citations = run.render(31, "dgx", "")
+    assert run.finished
+    assert answer.startswith("IPF rakes the margins.") and "Writing" not in answer
+    assert "**Run**" in answer and "ipf.pdf" in citations
+
+
+def test_ask_run_keeps_the_partial_answer_above_an_error():
+    run = AskRun()
+    run.apply({"chunk": "Half an answer"})
+    run.apply({"error": "LLM backend error: DGX timed out"})
+
+    answer, citations = run.render(50, "dgx", "")
+    assert run.finished
+    assert answer.startswith("Half an answer")
+    assert answer.endswith("**LLM backend error: DGX timed out**")
+
+
+def _fake_stream(events, gate=None):
+    async def stream(_payload):
+        for i, event in enumerate(events):
+            if gate is not None and i == 1:
+                await gate.wait()
+            yield event
+
+    return stream
+
+
+def _unlocked():
+    return {"__type__": "update", "interactive": True}
+
+
+async def test_streaming_locks_inputs_shows_text_and_ends_with_the_answer(monkeypatch):
+    gate = asyncio.Event()
+    events = [{"step": "guardrail"}, {"step": "generate_answer"}, {"chunk": "IPF rakes"}, FINAL]
+    monkeypatch.setattr(gradio_app, "stream_agentic", _fake_stream(events, gate))
     monkeypatch.setattr(gradio_app, "PROGRESS_TICK_SECONDS", 0.01)
+    monkeypatch.setattr(gradio_app, "RENDER_INTERVAL_SECONDS", 0.0)
 
-    steps = gradio_app.ask_agentic_with_progress("q", 5, True, "dgx", "", None, "", "")
+    steps = gradio_app.ask_agentic_streaming("q", 5, True, "dgx", "", None, "", "")
     first = await steps.__anext__()
     assert first[0].startswith("⏳ **Working…")
     assert first[2]["interactive"] is False and first[3]["interactive"] is False
 
-    release.set()
+    gate.set()
     outputs = [step async for step in steps]
-    assert outputs[-1][:2] == ("the answer", "<citations>")
-    assert outputs[-1][2]["interactive"] is True and outputs[-1][3]["interactive"] is True
+    assert any(out[0].startswith("IPF rakes\n\n---\n⏳ _Writing") for out in outputs)
+    assert all(out[2]["interactive"] is False for out in outputs[:-1])
+    last = outputs[-1]
+    assert last[0].startswith("IPF rakes the margins.") and "ipf.pdf" in last[1]
+    assert last[2] == _unlocked() and last[3] == _unlocked()
 
 
-async def test_progress_empty_question_does_not_call_the_api(monkeypatch):
-    async def fail(*_args):
+async def test_streaming_reports_a_stream_cut_short(monkeypatch):
+    monkeypatch.setattr(gradio_app, "stream_agentic", _fake_stream([{"chunk": "Half"}]))
+
+    outputs = [step async for step in gradio_app.ask_agentic_streaming("q", 5, True, "dgx", "", None, "", "")]
+    assert outputs[-1][0] == f"Half\n\n---\n**{gradio_app.STREAM_CUT_SHORT}**"
+    assert outputs[-1][2] == _unlocked()
+
+
+async def test_streaming_closes_the_stream_when_the_page_goes_away(monkeypatch):
+    closed = asyncio.Event()
+
+    async def stream(_payload):
+        try:
+            yield {"step": "guardrail"}
+            await asyncio.Event().wait()
+            yield {}
+        finally:
+            closed.set()
+
+    monkeypatch.setattr(gradio_app, "stream_agentic", stream)
+    monkeypatch.setattr(gradio_app, "PROGRESS_TICK_SECONDS", 0.01)
+
+    steps = gradio_app.ask_agentic_streaming("q", 5, True, "dgx", "", None, "", "")
+    await steps.__anext__()
+    await steps.__anext__()
+    await steps.aclose()
+    assert closed.is_set()
+
+
+async def test_streaming_empty_question_does_not_call_the_api(monkeypatch):
+    def fail(_payload):
         raise AssertionError("must not be called")
 
-    monkeypatch.setattr(gradio_app, "ask_agentic", fail)
+    monkeypatch.setattr(gradio_app, "stream_agentic", fail)
 
-    outputs = [step async for step in gradio_app.ask_agentic_with_progress("  ", 5, True, "dgx", "", None, "", "")]
-    unlocked = {"__type__": "update", "interactive": True}
-    assert outputs == [("Please enter a question.", "", unlocked, unlocked)]
+    outputs = [step async for step in gradio_app.ask_agentic_streaming("  ", 5, True, "dgx", "", None, "", "")]
+    assert outputs == [("Please enter a question.", "", _unlocked(), _unlocked())]
+
+
+REAL_ASYNC_CLIENT = httpx.AsyncClient
+
+
+def _mock_api(monkeypatch, handler):
+    transport = httpx.MockTransport(handler)
+
+    def client(**kwargs):
+        return REAL_ASYNC_CLIENT(transport=transport, **kwargs)
+
+    monkeypatch.setattr(gradio_app.httpx, "AsyncClient", client)
+
+
+async def test_stream_agentic_parses_sse_and_stops_after_done(monkeypatch):
+    body = (
+        'data: {"step": "guardrail"}\n\n'
+        ": keep-alive comment\n\n"
+        "data: not json\n\n"
+        'data: {"chunk": "Hi"}\n\n'
+        'data: {"done": true, "answer": "Hi"}\n\n'
+        'data: {"chunk": "after done"}\n\n'
+    )
+    seen = {}
+
+    def handler(request):
+        seen["path"] = request.url.path
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    _mock_api(monkeypatch, handler)
+
+    events = [e async for e in gradio_app.stream_agentic({"query": "q"})]
+    assert seen["path"] == "/api/v1/ask-agentic/stream"
+    assert events == [{"step": "guardrail"}, {"chunk": "Hi"}, {"done": True, "answer": "Hi"}]
+
+
+async def test_stream_agentic_turns_http_errors_into_error_events(monkeypatch):
+    _mock_api(monkeypatch, lambda request: httpx.Response(422, json={"detail": "DGX not configured"}))
+    events = [e async for e in gradio_app.stream_agentic({"query": "q"})]
+    assert events == [{"error": "API error 422: DGX not configured"}]
+
+    _mock_api(monkeypatch, lambda request: httpx.Response(404, json={"detail": "Not Found"}))
+    events = [e async for e in gradio_app.stream_agentic({"query": "q"})]
+    assert "make api" in events[0]["error"]
+
+    def refuse(request):
+        raise httpx.ConnectError("connection refused")
+
+    _mock_api(monkeypatch, refuse)
+    events = [e async for e in gradio_app.stream_agentic({"query": "q"})]
+    assert events[0]["error"].startswith("Connection error: connection refused")

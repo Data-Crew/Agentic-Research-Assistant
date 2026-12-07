@@ -191,6 +191,8 @@ Full four-step pipeline (hybrid → ask → agentic → feedback):
 
 - **Traces** lists one row per `ask-agentic` run (and per `/ask`/`/stream`
   call, which trace internally via `RAGTracer` but never expose a `trace_id`).
+  Runs through `/ask-agentic/stream` (the Gradio demo) carry
+  `metadata.streaming: true`; their `trace_id` arrives in the final `done` event.
 - Open a trace to see the span breakdown — guardrail, retrieval, document
   grading, query rewrite, answer generation — plus token usage and latency per
   span.
@@ -231,6 +233,7 @@ Full four-step pipeline (hybrid → ask → agentic → feedback):
 | `check_langfuse` / projects → 401 with keys in `.env` | After fresh volume reset: `UPDATE api_keys SET organization_id = 'default-org' WHERE organization_id IS NULL;` |
 | `trace_id` set but Trace not found in UI | Spans failed to export (401) — fix env above, run new `ask-agentic` |
 | `POST /feedback` → **503** | Langfuse disabled or client not initialized |
+| Log: `Error creating CallbackHandler: … unexpected keyword argument 'trace_name'` | API built before 2026-12-07: Langfuse v3's handler takes only `public_key`. Rebuild with `make api`; the graph's LLM calls then appear under the request's trace |
 | “Waiting for first trace” in UI | Normal until first successful `ask-agentic` with valid keys |
 
 ### Reset Langfuse (dev only — deletes trace history)

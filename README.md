@@ -71,7 +71,8 @@ Three things that are **not** in that table:
   the `ingest` Compose profile. See
   [`docs/ingestion/local-source.md`](docs/ingestion/local-source.md).
 - **Gradio** is not a container either. `src/gradio_app.py` is a browser demo
-  of `POST /api/v1/ask-agentic` over the mixed index — domain checkboxes plus
+  of the agentic endpoint (`POST /api/v1/ask-agentic/stream`, the answer
+  appears as it is written) over the mixed index — domain checkboxes plus
   extra tags, an Ollama/DGX backend selector, model/top_k/hybrid overrides, and
   grouped citations. Launch it with:
 

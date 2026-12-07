@@ -1,10 +1,10 @@
-import pytest
-from fastapi.testclient import TestClient
 from unittest.mock import AsyncMock, Mock
 
+import pytest
+from fastapi.testclient import TestClient
+from src import dependencies
 from src.main import app
 from src.services.agents.agentic_rag import AgenticRAGService
-from src import dependencies
 
 
 @pytest.fixture
@@ -411,3 +411,90 @@ class TestAgenticCitations:
 
         assert response.status_code == 200
         assert response.json()["citations"] == []
+
+
+def _sse_events(response):
+    import json
+
+    return [json.loads(line[len("data: ") :]) for line in response.text.splitlines() if line.startswith("data: ")]
+
+
+def _events(items, error=None):
+    async def gen():
+        for item in items:
+            yield item
+        if error is not None:
+            raise error
+
+    return gen()
+
+
+class TestAgenticAskStreamEndpoint:
+    """Tests for POST /api/v1/ask-agentic/stream."""
+
+    def test_streams_steps_chunks_then_the_full_response(self, client, mock_agentic_rag_service):
+        result = dict(mock_agentic_rag_service.ask.return_value, llm_backend="dgx", model="deepseek-v4.1-flash")
+        mock_agentic_rag_service.ask_stream = Mock(
+            return_value=_events(
+                [
+                    {"type": "step", "node": "guardrail"},
+                    {"type": "step", "node": "generate_answer"},
+                    {"type": "token", "text": "Machine learning "},
+                    {"type": "token", "text": "is a subset of AI."},
+                    {"type": "result", "result": result},
+                ]
+            )
+        )
+
+        response = client.post("/api/v1/ask-agentic/stream", json={"query": "What is ML?", "llm_backend": "dgx"})
+
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        events = _sse_events(response)
+        assert events[:4] == [
+            {"step": "guardrail"},
+            {"step": "generate_answer"},
+            {"chunk": "Machine learning "},
+            {"chunk": "is a subset of AI."},
+        ]
+        final = events[-1]
+        assert final["done"] is True
+        assert final["answer"] == result["answer"]
+        assert final["model"] == "deepseek-v4.1-flash"
+        assert final["retrieval_attempts"] == 1
+        assert final["citations"] == []
+        kwargs = mock_agentic_rag_service.ask_stream.call_args.kwargs
+        assert kwargs["query"] == "What is ML?" and kwargs["llm_backend"] == "dgx"
+
+    def test_backend_failure_mid_stream_becomes_an_error_event(self, client, mock_agentic_rag_service):
+        from src.exceptions import LLMException
+
+        mock_agentic_rag_service.ask_stream = Mock(
+            return_value=_events([{"type": "token", "text": "Partial"}], error=LLMException("DGX timed out"))
+        )
+
+        response = client.post("/api/v1/ask-agentic/stream", json={"query": "What is ML?"})
+
+        assert response.status_code == 200
+        assert _sse_events(response) == [{"chunk": "Partial"}, {"error": "LLM backend error: DGX timed out"}]
+
+    def test_unexpected_failure_mid_stream_becomes_an_error_event(self, client, mock_agentic_rag_service):
+        mock_agentic_rag_service.ask_stream = Mock(return_value=_events([], error=RuntimeError("boom")))
+
+        response = client.post("/api/v1/ask-agentic/stream", json={"query": "What is ML?"})
+
+        assert _sse_events(response) == [{"error": "Error processing question: boom"}]
+
+    def test_unconfigured_backend_is_a_422_before_streaming(self, real_service_client):
+        response = real_service_client.post(
+            "/api/v1/ask-agentic/stream", json={"query": "What are transformers?", "llm_backend": "dgx"}
+        )
+
+        assert response.status_code == 422
+        assert "not configured" in response.json()["detail"]
+
+    def test_blank_query_is_a_422_before_streaming(self, real_service_client):
+        response = real_service_client.post("/api/v1/ask-agentic/stream", json={"query": "   "})
+
+        assert response.status_code == 422
+        assert "Query cannot be empty" in response.json()["detail"]

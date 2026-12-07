@@ -420,6 +420,29 @@ curl -s -X POST 'http://localhost:8000/api/v1/ask-agentic' \
   }' | jq '{answer, sources, retrieval_attempts, reasoning_steps, trace_id}'
 ```
 
+### Streaming (`POST /api/v1/ask-agentic/stream`)
+
+Same body; the answer arrives as it is written. `-N` turns off curl's
+buffering:
+
+```bash
+curl -sN -X POST 'http://localhost:8000/api/v1/ask-agentic/stream' \
+  -H 'Content-Type: application/json' \
+  -d '{"query": "How do IPF and IPU differ?", "domains": ["synthetic-population"]}'
+```
+
+One JSON object per `data:` line:
+
+| Event | When |
+|---|---|
+| `{"step": "grade_documents"}` | A graph node starts (`guardrail`, `retrieve`, `tool_retrieve`, `grade_documents`, `rewrite_query`, `generate_answer`, `out_of_scope`) |
+| `{"chunk": "IPF adjusts…"}` | A piece of the answer, while `generate_answer` writes it |
+| `{"done": true, "answer": …, "citations": …, …}` | Last; the same fields as the `/ask-agentic` response. Its `answer` is the final one |
+| `{"error": "LLM backend error: …"}` | The run failed after the stream started |
+
+An empty question or an unconfigured backend gets a 422 before the stream
+starts, as on `/ask-agentic`. Closing the connection stops the run.
+
 ---
 
 ## When agentic underperforms `/ask`
