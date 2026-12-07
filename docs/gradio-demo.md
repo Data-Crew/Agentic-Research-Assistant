@@ -28,7 +28,11 @@ What must be up:
 
 ## Controls
 
-- **Question** — free text; Enter submits.
+- **Question** — free text; Enter submits. While a question runs, the answer
+  area shows "⏳ Working… N s" with the backend and model, updated every
+  second, and the question and the Ask button are locked until the answer
+  arrives. `/ask-agentic` answers only at the end, so the timer shows that the
+  request is alive, not which step the agent is on.
 - **Corpus domains** — checkbox multi-select, OR filter. Known tags: `cs-ai`,
   `synthetic-population`, `knowledge-graphs`, `ye-2009-ipu`, `irs-2025`,
   `faa-curator`. Leave all unchecked to search the whole index.
