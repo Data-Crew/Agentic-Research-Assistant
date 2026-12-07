@@ -25,7 +25,7 @@ and **Incidents** explain why the rules are what they are.
 
 ## Current state
 
-_Last rewritten: 2026-12-03 by Claude (Gradio model picker fixes). Counts measured
+_Last rewritten: 2026-12-07 by Claude (DGX Qwen model swap). Counts measured
 2026-11-27 by Claude with read-only queries._
 
 **Code.** `main` holds every merged task; no feature branch or worktree is
@@ -75,7 +75,9 @@ changing this file.
   `DGX__MODEL=deepseek-v4.1-flash` (SGLang), same bearer token as before.
   Probed directly on 2026-12-03 (`/v1/models` 200, chat 200, `json_schema`
   output valid). The old `coder.skymantics.net` and `ollama2.skymantics.net`
-  are gone (INC-004).
+  are gone (INC-004). The endpoint also serves `qwen4-35b-a3b` (vLLM,
+  262,144-token context), selectable per request or in the Gradio dropdown;
+  `qwen3.8-flash-next` is now only an alias for it (2026-12-07).
 - Airflow mounts `./src` and `./airflow/dags` from the **main checkout's
   working tree**, so DAGs run whatever is checked out there. Keep that
   checkout on `main` and do feature work in a separate worktree.
@@ -184,7 +186,15 @@ the outcome in History.
 6. **Zero-chunk papers from 2026-11-09.** 8 papers stored by a DAG run around
    15:04 UTC ended with zero chunks; the recovery covered them. The cause in
    that run's Airflow log was never checked.
-7. **Telegram setup docs.** How to create the bot and set
+7. **Langfuse callback for the agentic graph.** Every `/ask-agentic` request
+   logs `Error creating CallbackHandler: LangchainCallbackHandler.__init__()
+   got an unexpected keyword argument 'trace_name'` (seen 2026-12-03). The
+   request still succeeds; the LangChain-level trace is probably missing.
+   Likely a Langfuse SDK v3 signature change; not investigated.
+8. **Agentic progress in Gradio.** `/ask-agentic` answers only at the end
+   (3 min 41 s on `deepseek-v4.1-flash`, 2026-12-03), so the UI shows a bare
+   timer. Showing the graph's steps needs a streaming or progress endpoint.
+9. **Telegram setup docs.** How to create the bot and set
    `TELEGRAM__BOT_TOKEN` is not documented; `docs/agentic-rag/concepts.md`
    only points to the code.
 
@@ -226,6 +236,33 @@ the container (INC-003); unit tests run outside it.
 Newest first. Entries before 2026-11-27 were moved here unchanged from the old
 "Current state", which used to keep every update. Their "Next" lines describe
 the plan at the time, not now.
+
+### 2026-12-07
+
+**DGX: `qwen3.8-flash-next` replaced by `qwen4-35b-a3b` (Claude,
+`docs/dgx-qwen4`).** The DGX operator announced the swap. Probes on
+2026-12-07 with `curl`, using the existing `DGX__API_KEY`:
+- `https://dgx.skymantics.net/v1/models` lists `qwen4-35b-a3b` (vLLM,
+  `max_model_len` 262,144), `qwen3.8-flash-next` (same) and
+  `deepseek-v4.1-flash` (SGLang, 1,048,576).
+- A chat with `max_tokens` 300 sent to `qwen3.8-flash-next` and one sent to
+  `qwen4-35b-a3b` both returned 200 with `"model": "qwen4-35b-a3b"`: the old
+  id is an alias. Listing a model does not prove it is served.
+- The running API's `GET /api/v1/models` already listed `qwen4-35b-a3b`; the
+  Gradio dropdown shows it after a page reload. Nothing in `.env` names it.
+
+`dgx-backend.md` now has a table of the endpoint's models, notes the alias,
+and says the context window comes from the server. The example in the
+`/models` schema uses the new id. `DGX__MODEL` stays `deepseek-v4.1-flash`.
+
+**First `/ask-agentic` run on `deepseek-v4.1-flash` (2026-12-03, owner in
+Gradio, timings from the API log).** Question on IPF/IPU solver design,
+`synthetic-population` domain: guardrail 7.8 s, retrieval ~1 s, grading
+14.4 s, generation 197.8 s (7,383-character answer, 2 sources); 3 min 41 s
+end to end, HTTP 200. `/ask-agentic` does not stream, so Gradio shows only
+its "processing" timer meanwhile. The same log shows `Error creating
+CallbackHandler: ... unexpected keyword argument 'trace_name'` on every
+agentic request (see What's pending).
 
 ### 2026-12-03
 

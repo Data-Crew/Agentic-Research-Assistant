@@ -15,7 +15,7 @@ class BackendModels(BaseModel):
     models: List[str] = Field(
         default_factory=list,
         description="Model ids the backend reports right now; empty when it could not be listed",
-        examples=[["deepseek-v4.1-flash", "qwen3.8-flash-next"]],
+        examples=[["deepseek-v4.1-flash", "qwen4-35b-a3b"]],
     )
     error: Optional[str] = Field(None, description="Why the list is empty, when listing failed")
 

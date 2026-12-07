@@ -63,7 +63,7 @@ Check what the endpoint serves — `/v1/models` answers without a token:
 
 ```bash
 curl -s https://dgx.skymantics.net/v1/models | jq '.data[].id'
-# 2026-12-03: "qwen3.8-flash-next" (vLLM) and "deepseek-v4.1-flash" (SGLang)
+# 2026-12-07: "qwen4-35b-a3b", "qwen3.8-flash-next" (alias, see below), "deepseek-v4.1-flash"
 ```
 
 Confirm the API picked it up (the `dgx` service only appears once configured):
@@ -75,7 +75,21 @@ curl -s localhost:8000/api/v1/health | jq '.services'
 ### Other models on the same endpoint
 
 `dgx.skymantics.net` serves more than one model; switching is only `DGX__MODEL` (or a
-per-request `model`, see §3). On 2026-12-03 it also served `qwen3.8-flash-next` on vLLM.
+per-request `model`, see §3). On 2026-12-07 it listed:
+
+| Model id | Server | Context (`max_model_len`) |
+| --- | --- | --- |
+| `deepseek-v4.1-flash` | SGLang | 1,048,576 tokens |
+| `qwen4-35b-a3b` | vLLM | 262,144 tokens |
+| `qwen3.8-flash-next` | alias | answered by `qwen4-35b-a3b` |
+
+`qwen3.8-flash-next` was replaced by `qwen4-35b-a3b` on 2026-12-07. The id is still
+listed and still accepted, but the response's `model` field says `qwen4-35b-a3b`: use
+the new id. Being listed in `/v1/models` does not prove a model is served; the
+response's `model` field does.
+
+The context window is set by the server (`max_model_len`); this project does not send
+it. `DGX__NUM_CTX` stays empty for SGLang and vLLM.
 `GET /api/v1/models` lists what each backend serves right now, and the Gradio demo
 fills its model dropdown from it (`docs/gradio-demo.md`).
 
@@ -96,7 +110,7 @@ empty for SGLang and vLLM.
 | `{}` (neither field) | `LLM_BACKEND`, default `ollama` | `OLLAMA_MODEL` |
 | `{"model": "llama3.2:1b"}` | `ollama` | `llama3.2:1b` |
 | `{"llm_backend": "dgx"}` | `dgx` | `DGX__MODEL` |
-| `{"llm_backend": "dgx", "model": "qwen3.8-flash-next"}` | `dgx` | that model |
+| `{"llm_backend": "dgx", "model": "qwen4-35b-a3b"}` | `dgx` | that model |
 | `{"model": "dgx/deepseek-v4.1-flash"}` | `dgx` | `deepseek-v4.1-flash` |
 | `{"model": "ollama/llama3.2:1b"}` | `ollama` | `llama3.2:1b` |
 
