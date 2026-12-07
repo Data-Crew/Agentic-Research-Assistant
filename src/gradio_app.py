@@ -9,10 +9,12 @@ free of Gradio and HTTP so they can be unit-tested without a browser or the
 API running.
 """
 
+import asyncio
 import html
 import logging
 import re
-from typing import Any, Dict, List, Optional, Tuple
+import time
+from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 import gradio as gr
 import httpx
@@ -391,6 +393,25 @@ def _error_detail(response: httpx.Response) -> str:
     return text[:500] if text else "no error detail"
 
 
+def format_progress(elapsed_seconds: float, llm_backend: Optional[str], model: Optional[str]) -> str:
+    """Answer-area text while ``/ask-agentic`` runs.
+
+    The endpoint answers only at the end, so this shows that the request is
+    alive, where it went and for how long, not which step the agent is on.
+    """
+    prefix_backend, bare_model = split_model_prefix((model or "").strip() or None)
+    backend = prefix_backend.value if prefix_backend else ((llm_backend or "").strip() or "default backend")
+    target = f"`{backend}` · `{bare_model}`" if bare_model else f"`{backend}` · default model"
+    minutes, seconds = divmod(int(elapsed_seconds), 60)
+    clock = f"{minutes} min {seconds:02d} s" if minutes else f"{seconds} s"
+    return (
+        f"⏳ **Working… {clock}** — {target}\n\n"
+        "The agent validates the question, retrieves and grades chunks, may rewrite the query, "
+        "then writes the answer. The answer appears when the whole run finishes; on the DGX "
+        "that can take a few minutes."
+    )
+
+
 async def ask_agentic(
     query: str,
     top_k: int,
@@ -505,6 +526,47 @@ def on_example_loaded(
         choices, _, note = model_choices(models, backend)
         return gr.update(choices=backend_choices, value=backend), gr.update(choices=choices, value=""), note
     return gr.update(choices=backend_choices), gr.update(choices=choices, value=model), note
+
+
+PROGRESS_TICK_SECONDS = 1.0
+
+
+async def ask_agentic_with_progress(
+    query: str,
+    top_k: int,
+    use_hybrid: bool,
+    llm_backend: str,
+    model: str,
+    domains: Optional[List[str]],
+    extra_domains: str,
+    categories: str,
+) -> AsyncIterator[Tuple[str, str, Any, Any]]:
+    """Run :func:`ask_agentic` while showing a running timer.
+
+    Yields ``(answer markdown, citations HTML, Ask button update, question
+    update)``: a timer every :data:`PROGRESS_TICK_SECONDS` with the button and
+    the question locked, so Enter cannot start a second run, then the result
+    with both unlocked. Leaving the page cancels the request.
+    """
+    if not (query or "").strip():
+        yield "Please enter a question.", "", gr.update(interactive=True), gr.update(interactive=True)
+        return
+
+    started = time.monotonic()
+    task = asyncio.create_task(ask_agentic(query, top_k, use_hybrid, llm_backend, model, domains, extra_domains, categories))
+    try:
+        while not task.done():
+            locked = gr.update(interactive=False)
+            yield format_progress(time.monotonic() - started, llm_backend, model), "", locked, locked
+            await asyncio.wait({task}, timeout=PROGRESS_TICK_SECONDS)
+        answer, citations = task.result()
+        yield answer, citations, gr.update(interactive=True), gr.update(interactive=True)
+    except Exception as e:
+        logger.exception("Agentic ask failed")
+        yield f"**Unexpected error:** {e}", "", gr.update(interactive=True), gr.update(interactive=True)
+    finally:
+        if not task.done():
+            task.cancel()
 
 
 # ---------------------------------------------------------------------------
@@ -903,17 +965,19 @@ def create_gradio_interface():
             ],
         )
 
+        # Our own timer replaces Gradio's overlay, which only showed a small
+        # "processing" counter that was easy to miss.
         ask_btn.click(
-            fn=ask_agentic,
+            fn=ask_agentic_with_progress,
             inputs=ask_inputs,
-            outputs=[answer_md, citations_html],
-            show_progress=True,
+            outputs=[answer_md, citations_html, ask_btn, query_input],
+            show_progress="hidden",
         )
         query_input.submit(
-            fn=ask_agentic,
+            fn=ask_agentic_with_progress,
             inputs=ask_inputs,
-            outputs=[answer_md, citations_html],
-            show_progress=True,
+            outputs=[answer_md, citations_html, ask_btn, query_input],
+            show_progress="hidden",
         )
 
         models_state = gr.State(None)

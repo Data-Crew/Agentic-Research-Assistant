@@ -4,11 +4,15 @@ Pure functions only: request-body building and citation formatting. No Gradio
 launch, no HTTP, no API calls.
 """
 
+import asyncio
+
 import pytest
+from src import gradio_app
 from src.config import DGXSettings, Settings
 from src.gradio_app import (
     build_ask_payload,
     format_citations_html,
+    format_progress,
     model_choices,
     on_example_loaded,
     qualify_model_id,
@@ -353,3 +357,55 @@ def test_prefixed_looking_ids_reach_their_own_backend(backend, models, default, 
         assert target.backend.value == backend
     body = build_ask_payload("q", 3, True, backend, value, None, None, None)
     assert resolve_llm_target(ROUTING_SETTINGS, model=body["model"], llm_backend=body["llm_backend"]).model == (expected_model)
+
+
+# ---------------------------------------------------------------------------
+# Progress while /ask-agentic runs
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "elapsed, backend, model, expected",
+    [
+        (3.4, "dgx", "", ["3 s", "`dgx` · default model"]),
+        (125, "dgx", "qwen4-35b-a3b", ["2 min 05 s", "`dgx` · `qwen4-35b-a3b`"]),
+        (10, "ollama", "dgx/deepseek-v4.1-flash", ["10 s", "`dgx` · `deepseek-v4.1-flash`"]),
+    ],
+)
+def test_format_progress(elapsed, backend, model, expected):
+    text = format_progress(elapsed, backend, model)
+    assert text.startswith("⏳ **Working…")
+    for part in expected:
+        assert part in text
+
+
+async def test_progress_locks_inputs_until_the_answer(monkeypatch):
+    release = asyncio.Event()
+
+    async def fake_ask(*_args):
+        await release.wait()
+        return "the answer", "<citations>"
+
+    monkeypatch.setattr(gradio_app, "ask_agentic", fake_ask)
+    monkeypatch.setattr(gradio_app, "PROGRESS_TICK_SECONDS", 0.01)
+
+    steps = gradio_app.ask_agentic_with_progress("q", 5, True, "dgx", "", None, "", "")
+    first = await steps.__anext__()
+    assert first[0].startswith("⏳ **Working…")
+    assert first[2]["interactive"] is False and first[3]["interactive"] is False
+
+    release.set()
+    outputs = [step async for step in steps]
+    assert outputs[-1][:2] == ("the answer", "<citations>")
+    assert outputs[-1][2]["interactive"] is True and outputs[-1][3]["interactive"] is True
+
+
+async def test_progress_empty_question_does_not_call_the_api(monkeypatch):
+    async def fail(*_args):
+        raise AssertionError("must not be called")
+
+    monkeypatch.setattr(gradio_app, "ask_agentic", fail)
+
+    outputs = [step async for step in gradio_app.ask_agentic_with_progress("  ", 5, True, "dgx", "", None, "", "")]
+    unlocked = {"__type__": "update", "interactive": True}
+    assert outputs == [("Please enter a question.", "", unlocked, unlocked)]

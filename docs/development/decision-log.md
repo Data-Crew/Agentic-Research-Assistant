@@ -25,7 +25,7 @@ and **Incidents** explain why the rules are what they are.
 
 ## Current state
 
-_Last rewritten: 2026-12-07 by Claude (DGX Qwen model swap). Counts measured
+_Last rewritten: 2026-12-07 by Claude (Gradio ask progress). Counts measured
 2026-11-27 by Claude with read-only queries._
 
 **Code.** `main` holds every merged task; no feature branch or worktree is
@@ -45,6 +45,8 @@ open. Landed so far:
   shortcuts (`ed52c6f`).
 - PR #9: this log restructured as a handoff, and `AGENTS.md`.
 - PR #10 and `fix/decision-log-renames`: fixes to the decision-log PR check.
+- `feat/gradio-ask-progress` (local, not pushed yet): a running timer in
+  Gradio while `/ask-agentic` works.
 - PR #12: DGX docs and examples moved to the SGLang DeepSeek stack (INC-004).
 - PR #13: `GET /api/v1/models` and the Gradio model dropdown filled from it.
 - `fix/gradio-model-picker` (PR open): fixes for the four Devin Review
@@ -191,9 +193,11 @@ the outcome in History.
    got an unexpected keyword argument 'trace_name'` (seen 2026-12-03). The
    request still succeeds; the LangChain-level trace is probably missing.
    Likely a Langfuse SDK v3 signature change; not investigated.
-8. **Agentic progress in Gradio.** `/ask-agentic` answers only at the end
-   (3 min 41 s on `deepseek-v4.1-flash`, 2026-12-03), so the UI shows a bare
-   timer. Showing the graph's steps needs a streaming or progress endpoint.
+8. **Agentic steps in Gradio.** `/ask-agentic` answers only at the end
+   (3 min 41 s on `deepseek-v4.1-flash`, 2026-12-03). Gradio now shows a
+   running timer and locks the inputs (`feat/gradio-ask-progress`), but not
+   which step the agent is on. That needs a streaming or progress endpoint
+   in the API.
 9. **Telegram setup docs.** How to create the bot and set
    `TELEGRAM__BOT_TOKEN` is not documented; `docs/agentic-rag/concepts.md`
    only points to the code.
@@ -238,6 +242,19 @@ Newest first. Entries before 2026-11-27 were moved here unchanged from the old
 the plan at the time, not now.
 
 ### 2026-12-07
+
+**Gradio shows that a question is running (Claude,
+`feat/gradio-ask-progress`).** The owner reported that after clicking Ask the
+page looked frozen until the answer came. Gradio's own indicator was a small
+"processing" counter over the output areas. Ask and Enter now run
+`ask_agentic_with_progress`, an async generator that starts `ask_agentic` as a
+task and yields every second: the answer area shows "⏳ Working… N s" with the
+backend and model, and the Ask button and the question are locked so Enter
+cannot start a second run. The result unlocks both. Leaving the page cancels
+the request. Gradio's overlay is hidden for these events. Tests: 5 new
+(`format_progress`, inputs locked until the answer, empty question);
+`uv run pytest`: 513 passed. `create_gradio_interface()` builds. Not tried in
+a browser.
 
 **DGX: `qwen3.8-flash-next` replaced by `qwen4-35b-a3b` (Claude,
 `docs/dgx-qwen4`).** The DGX operator announced the swap. Probes on
