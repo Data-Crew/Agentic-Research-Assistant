@@ -466,6 +466,11 @@ class TestAgenticAskStreamEndpoint:
         kwargs = mock_agentic_rag_service.ask_stream.call_args.kwargs
         assert kwargs["query"] == "What is ML?" and kwargs["llm_backend"] == "dgx"
 
+    def test_openapi_documents_the_stream_as_event_stream(self, client):
+        responses = client.get("/openapi.json").json()["paths"]["/api/v1/ask-agentic/stream"]["post"]["responses"]
+
+        assert list(responses["200"]["content"]) == ["text/event-stream"]
+
     def test_backend_failure_mid_stream_becomes_an_error_event(self, client, mock_agentic_rag_service):
         from src.exceptions import LLMException
 

@@ -29,7 +29,7 @@ _Last rewritten: 2026-12-07 by Claude (agentic answer streaming). Counts
 measured 2026-11-27 by Claude with read-only queries._
 
 **Code.** `main` holds every merged task. Open: `feat/agentic-stream`
-(worktree `../ara-agentic-stream`, local, not pushed yet). Landed so far:
+(PR #18). Landed so far:
 
 - PR #3: indexer fix with stable chunk ids (D-003, D-006), recovery script
   (D-004), page backfill fixes, cache key on the resolved backend/model, DGX
@@ -276,8 +276,12 @@ alone would not help much: generation is most of the wait.
   `TypeError`, so the graph's LLM calls were not traced. It now passes the
   public key only; trace attributes stay on the request span. The unused
   `trace_langgraph_agent` helper went with it.
+- **Devin Review finding on PR #18.** OpenAPI listed the stream's 200
+  response as `application/json`. The route now declares
+  `response_class=StreamingResponse` and a `text/event-stream` 200 response;
+  a test checks `/openapi.json`.
 
-Tests: 20 new (service events and filtering, a real LangGraph graph with a
+Tests: 21 new (service events and filtering, a real LangGraph graph with a
 fake chat model, cancellation, router SSE and errors, Gradio reducer and
 handler, SSE parsing over `httpx.MockTransport`, the Langfuse handler);
 `uv run pytest`: 533 passed. Not tried against the running API or in a

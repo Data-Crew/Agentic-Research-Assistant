@@ -97,7 +97,11 @@ async def ask_agentic(
         raise HTTPException(status_code=500, detail=f"Error processing question: {str(e)}")
 
 
-@router.post("/ask-agentic/stream")
+@router.post(
+    "/ask-agentic/stream",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}}},
+)
 async def ask_agentic_stream(
     request: AskRequest,
     agentic_rag: AgenticRAGDep,
